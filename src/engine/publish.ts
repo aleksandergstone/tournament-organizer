@@ -20,7 +20,9 @@ import type { Group, Match, Participant, Tournament, VenueResource } from './typ
 import { disciplineOf, matchLabel, participantLabel, venueLabel } from './discipline';
 import type { Domain } from './model';
 import { boatLabel, raceName } from './regatta';
-import { cellString, regattaSections, type ReportKind } from './output';
+import { cellString, fmtDateFull, regattaSections, type ReportKind } from './output';
+import { hourOf, isDuelRegatta, officePlan, opsOf, sideName } from './regatta-ops';
+import type { OfficePlan } from './committee';
 import { getLocale, t } from '../i18n';
 
 export type PublishVisibility = 'private' | 'unlisted' | 'public';
@@ -65,6 +67,9 @@ export interface Snapshot {
     } | null;
     /** The rules of the event, as safe HTML. */
     regulation?: { title: string; body: string } | null;
+    files?: { id: string; title: string; size: number }[];
+    /** The logo once more as a JPEG, which is what a PDF can hold. */
+    logoJpeg?: string | null;
   };
   terms: { match: string; participant: string; place: string; score: string };
   counts: { participants: number; matches: number; played: number; open: number };
@@ -80,10 +85,16 @@ export interface Snapshot {
   /** The drawn bracket, in the parts it is read as. Empty when the format has none. */
   brackets: { title: string; nodes: PlacedNode[]; links: BracketLink[]; rounds: { round: number; name: string }[]; width: number; height: number }[];
   /** Fleet races: finished tables, because there are no matches to publish. */
-  regatta: { standings: PublicTable[]; results: PublicTable[]; next: string | null; note: string } | null;
+  regatta: { standings: PublicTable[]; results: PublicTable[]; next: string | null; note: string;
+    entries: PublicTable[]; plan: OfficePlan; protests: PublicTable | null; notices: PublicNotice[]; entryForm: EntryForm | null } | null;
+  /** The committee's side of a regatta of duels, whose results are ordinary matches. */
+  office: { plan: OfficePlan; protests: PublicTable | null; notices: PublicNotice[] } | null;
 }
+export interface PublicNotice { no: number; at: string; title: string; text: string }
+/** Entries through the page. Absent = closed. */
+export interface EntryForm { until: string; classes: { id: string; name: string; crew: number }[]; categories: string[] }
 
-export interface PublicTable { title: string; columns: { label: string; right?: boolean }[]; rows: string[][] }
+export interface PublicTable { title: string; group?: string; note?: string; columns: { label: string; right?: boolean }[]; rows: string[][] }
 
 
 /**
@@ -122,6 +133,8 @@ export interface BuildInput {
   resources?: VenueResource[];
   /** The whole project, for a fleet regatta only. */
   regatta?: Domain;
+  /** The whole project of any event; read only when it is a regatta of duels. */
+  office?: Domain;
   slug: string;
   visibility: PublishVisibility;
   revision: number;
@@ -135,6 +148,7 @@ export interface BuildInput {
    * would multiply the payload for a picture that is displayed at 64 pixels.
    * The caller shrinks it (see logoForPublish) and this only carries the result.
    */
+  logoJpeg?: string | null;
   logoUrl?: string | null;
 }
 
@@ -162,12 +176,40 @@ function publicRegulation(raw: Tournament['branding']): { title: string; body: s
   return { title: b.regulation.title || t('doc.regulation'), body: body.slice(0, 600_000) };
 }
 
+export const noticeNo = (list: { no?: number }[], i: number): number => list[i].no ?? list.length - i;
+const publicNotices = (d: Domain): PublicNotice[] => opsOf(d).notices.map(({ at, title, text }, i, all) => ({ no: noticeNo(all, i), at, title, text }));
+function entryForm(d: Domain): EntryForm | null {
+  const ops = opsOf(d);
+  if (!ops.entryOpen) return null;
+  return { until: ops.entryUntil, classes: (d.boatClasses ?? []).map(c => ({ id: c.id, name: c.name, crew: Math.max(1, c.crewSize ?? 1) })), categories: ops.categories };
+}
+
 function regattaTables(d: Domain, kind: ReportKind): PublicTable[] {
   return regattaSections(d, kind).map(s => ({
     title: s.title,
+    ...(s.group ? { group: s.group } : {}), ...(s.sub ? { note: s.sub } : {}),
     columns: (s.columns ?? []).map(c => (c.align === 'right' ? { label: c.label, right: true } : { label: c.label })),
     rows: (s.rows ?? []).map(r => r.map(cellString)),
   }));
+}
+
+/** Protests as anyone may read them: who, which race, when, and what was decided. Never the description or a contact. */
+function publicProtests(d: Domain): PublicTable | null {
+  const list = opsOf(d).protests;
+  if (!list.length) return null;
+  const boat = (id: string | null) => d.boats?.find(x => x.id === id)?.sailNumber || sideName(d, id);
+  const races = new Map(officePlan(d).races.map(r => [r.id, r.name]));
+  return {
+    title: t('prot.title'),
+    columns: ['#', t('prot.race'), t('prot.by'), t('prot.against'), t('prot.hearing'), t('common.status')].map(label => ({ label })),
+    rows: list.map(p => {
+      return [
+        String(p.no), races.get(p.raceId ?? '') ?? '', boat(p.boatId) || t('prot.committee'), boat(p.againstId),
+        p.hearingAt ? [fmtDateFull(p.hearingAt), hourOf(p.hearingAt), p.room].filter(Boolean).join(', ') : '',
+        p.status === 'decided' && p.outcome ? t(`prot.outcome.${p.outcome}`) : t(`prot.status.${p.status}`),
+      ];
+    }),
+  };
 }
 
 export function buildSnapshot(input: BuildInput): Snapshot {
@@ -226,12 +268,14 @@ export function buildSnapshot(input: BuildInput): Snapshot {
       // gives the public page something to show and the share card an image;
       // without one the page simply has neither, and invents neither.
       logoUrl: input.logoUrl ?? null,
+      logoJpeg: input.logoJpeg ?? null,
       // The language the organizer works in. The site writes its own sentences in
       // it, which is why a Polish organizer's page is not half-translated.
       locale: getLocale(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       branding: publishableBranding(tournament.branding),
       regulation: publicRegulation(tournament.branding),
+      files: (tournament.files ?? []).map(({ id, title, size }) => ({ id, title, size })),
     },
     // The vocabulary is resolved here, in the organizer's language, and the site
     // renders it verbatim. That is what keeps a regatta page saying "Race".
@@ -291,9 +335,14 @@ export function buildSnapshot(input: BuildInput): Snapshot {
     regatta: fleet ? {
       standings: regattaTables(fleet, 'standings'),
       results: regattaTables(fleet, 'matches'),
+      entries: regattaTables(fleet, 'groups').filter(x => x.columns.length === 3),
+      plan: officePlan(fleet),
+      protests: publicProtests(fleet),
+      notices: publicNotices(fleet), entryForm: entryForm(fleet),
       next: nextRace ? raceName(fleet, nextRace) : null,
       note: t('sail.legend'),
     } : null,
+    office: input.office && isDuelRegatta(input.office) ? { plan: officePlan(input.office), protests: publicProtests(input.office), notices: publicNotices(input.office) } : null,
   };
 }
 

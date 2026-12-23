@@ -119,7 +119,7 @@ export default function Publish() {
     setMsg(null);
     try {
       await revokePublished(resolveTarget(settings, tournament.name));
-      persist({ publishEnabled: false, publishSlug: undefined });
+      persist({ publishEnabled: false, publishSlug: undefined, publishFiles: undefined });
       setQr('');
       setMsg({ kind: 'ok', text: t('pub.deleted') });
     } catch (e) {

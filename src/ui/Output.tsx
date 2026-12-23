@@ -13,6 +13,7 @@ import { desktop } from '../engine/desktop';
 import { fileNameFor, serializeProject } from '../engine/storage';
 import { nowIso } from '../engine/types';
 import { Collapse, Alert, Empty, Page, Panel, Toolbar } from './kit';
+import { isDuelRegatta, opsOf } from '../engine/regatta-ops';
 import { isFleetRegatta } from '../engine/sailing-modes';
 import { useT, type Dict } from '../i18n';
 
@@ -34,15 +35,16 @@ export default function Output() {
   const fleet = isFleetRegatta(t.format);
   const visibleKinds = useMemo(() => {
     const rules: ReportKind[] = hasRegulation(normalizeBranding(t.branding)) ? ['regulation'] : [];
-    if (fleet) return ['standings', 'matches', 'groups', ...rules] as ReportKind[];
-    const out: ReportKind[] = [];
+    const open = opsOf(domain).protests.some(p => p.status === 'new' || p.status === 'scheduled');
+    if (fleet) return ['standings', 'matches', 'groups', ...(domain.races?.some(r => r.scheduledStart) ? ['schedule'] : []), ...(open ? ['hearings'] : []), ...(domain.races?.some(r => r.status === 'finished') ? ['prizes', 'diplomas'] : []), ...rules] as ReportKind[];
+    const out: ReportKind[] = open && isDuelRegatta(domain) ? ['hearings'] : [];
     if (points) out.push('standings');
     if (hasBkt) out.push('bracket');
     out.push('matches');
     out.push('schedule');
     if (domain.groups.length > 0) out.push('groups');
     return [...out, ...rules];
-  }, [fleet, points, hasBkt, domain.groups.length, t.branding]);
+  }, [fleet, domain, points, hasBkt, domain.groups.length, t.branding]);
 
   // Domyślnie wybieramy pierwszy widoczny dokument.
   const [kind, setKind] = useState<ReportKind>(() => visibleKinds.length > 0 ? visibleKinds[0] : 'standings');
@@ -50,7 +52,7 @@ export default function Output() {
   const report = useMemo(() => buildReport({
     tournament: t, participants: domain.participants, groups: domain.groups,
     matches: domain.matches, resources: domain.resources,
-    branding: t.branding, generatedAt: nowIso(), regatta: fleet ? domain : undefined,
+    branding: t.branding, generatedAt: nowIso(), regatta: fleet ? domain : undefined, office: domain,
   }, kind), [t, domain, kind]);
   const html = useMemo(() => renderReportHtml(report), [report]);
   const hasData = domain.matches.length > 0 || (domain.races ?? []).length > 0 || visibleKinds.includes('regulation');

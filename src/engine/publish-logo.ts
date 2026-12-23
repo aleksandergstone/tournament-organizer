@@ -49,6 +49,27 @@ export async function logoForPublish(dataUrl: string | null | undefined): Promis
   }
 }
 
+/** The logo on white as a small JPEG: the one picture format a PDF takes as it is. */
+export async function jpegLogo(dataUrl: string | null | undefined): Promise<string | null> {
+  if (!dataUrl || typeof document === 'undefined' || !dataUrl.startsWith('data:image/')) return null;
+  try {
+    const image = await load(dataUrl);
+    const scale = Math.min(1, 240 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const out = canvas.toDataURL('image/jpeg', 0.85);
+    return out.length <= PUBLISH_LOGO_MAX_BYTES ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 function load(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();

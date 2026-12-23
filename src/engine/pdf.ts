@@ -28,6 +28,14 @@ function tint(hex: string | undefined | null, alpha: number): string {
   return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
 }
 
+/** Black or white, whichever reads better on a colour. */
+function onColor(hex: string): string {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!m) return '#ffffff';
+  const [r, g, b] = m.slice(1).map(x => { const v = parseInt(x, 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#111111' : '#ffffff';
+}
+
 /** Suggested file name, e.g. `winter-league-table.pdf`. */
 export function reportFileName(report: Report, ext: string): string {
   const base = slugify(report.meta.fileNameBase || report.meta.title).slice(0, 60) || 'tournament';
@@ -47,9 +55,8 @@ const CSS = `
   }
   /* The preview has no page margins of its own. */
   @media screen { body { padding: 18px 20px; } }
-  .head { display: flex; align-items: flex-start; gap: 12px;
-          border-bottom: 2px solid var(--accent1); padding-bottom: 8px; margin-bottom: 16px;
-          flex-wrap: wrap; }
+  .head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+          border-top: 7px solid var(--accent1); border-bottom: 1px solid var(--line); padding: 14px 0 12px; margin-bottom: 20px; }
   .head.head-top-left { justify-content: flex-start; }
   .head.head-top-right { justify-content: space-between; align-items: center; }
   .head.head-center { justify-content: center; flex-direction: column; align-items: center; }
@@ -58,27 +65,32 @@ const CSS = `
   .head.head-center .titles .logo { display: block; margin: 0 auto 8px; }
   .head.head-top-right .titles { flex: 1; min-width: 0; }
   .head.head-top-right .logo { margin-left: auto; }
-  .head img.logo { max-height: 46px; max-width: 150px; object-fit: contain; }
+  .head img.logo { max-height: 64px; max-width: 170px; object-fit: contain; }
   .head .sponsor { margin-left: auto; max-height: 30px; max-width: 120px; object-fit: contain; }
   .head .titles { flex: 1; min-width: 0; }
-  h1 { font-size: 17pt; line-height: 1.2; margin: 0; letter-spacing: -0.2px; }
+  h1 { font-size: 20pt; line-height: 1.15; margin: 0; letter-spacing: -0.3px; }
+  .kind { font-size: 11.5pt; font-weight: 600; color: var(--accent1); margin: 3px 0 0; }
   .subtitle { font-size: 11.5pt; margin: 2px 0 0; color: var(--ink); }
   .edition { font-size: 9.5pt; margin: 3px 0 0; color: var(--accent2); font-weight: 600; }
   .ctx, .hint, .generated { font-size: 9pt; color: var(--muted); margin: 4px 0 0; }
   .hint { font-style: italic; }
-  section { margin-bottom: 18px; }
+  section { margin-bottom: 24px; }
   section.break { break-before: page; page-break-before: always; }
   section.wide { page: wide; }
   .spider { margin: 4px 0 0; }
-  h2 { font-size: 12.5pt; margin: 0 0 2px; padding-bottom: 4px; border-bottom: 1px solid var(--accent-soft);
+  h2 { font-size: 13pt; margin: 0 0 6px;
        break-after: avoid; page-break-after: avoid; }
   .sub { font-size: 9pt; color: var(--muted); margin: 0 0 6px; }
   table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
   thead { display: table-header-group; }
   tr { break-inside: avoid; page-break-inside: avoid; }
-  th { text-align: left; background: var(--accent-soft); color: var(--ink); font-weight: 600;
-       padding: 5px 7px; border-bottom: 1px solid var(--accent1); white-space: nowrap; }
-  td { padding: 4px 7px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { text-align: left; background: var(--accent1); color: var(--on-accent); font-weight: 600;
+       padding: 6px 8px; white-space: nowrap; }
+  th:first-child { border-radius: 4px 0 0 0; } th:last-child { border-radius: 0 4px 0 0; }
+  td { padding: 5.5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.place { font-weight: 700; white-space: nowrap; } td.nowrap { white-space: nowrap; font-weight: 600; }
+  tr.podium td.place { color: var(--accent1); font-size: 11pt; }
+  td.net { font-weight: 700; }
   tbody tr:nth-child(even) td { background: var(--surface); }
   th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; }
   th.c, td.c { text-align: center; }
@@ -100,6 +112,18 @@ const CSS = `
   .regulation img { max-width: 100%; height: auto; border-radius: 4px; }
   .empty { font-size: 10pt; color: var(--muted); font-style: italic; }
   /* In the flow: pinned to the page it would cover the last lines of a full one. */
+  /* One diploma is one landscape page: place, name and event, centred between two bars of colour. */
+  .diploma { page: wide; height: 186mm; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 5mm;
+             border-top: 9mm solid var(--accent1); border-bottom: 4mm solid var(--accent2); padding: 8mm 16mm; margin: 0; break-inside: avoid; }
+  .diploma + .diploma { break-before: page; page-break-before: always; }
+  .diploma .logo { max-height: 24mm; max-width: 70mm; object-fit: contain; }
+  .diploma .word { font-size: 17pt; margin: 0; color: var(--muted); }
+  .diploma .place { font-size: 34pt; font-weight: 700; line-height: 1.1; margin: 0; color: var(--accent1); }
+  .diploma .who { font-size: 27pt; line-height: 1.2; margin: 0; max-width: 220mm; }
+  .diploma .boat, .diploma .line { font-size: 13pt; margin: 0; }
+  .diploma .line + .line { margin-top: -3mm; }
+  .diploma .signs { display: flex; gap: 40mm; margin-top: 12mm; }
+  .diploma .signs span { width: 62mm; border-top: 1px solid var(--ink); padding-top: 2mm; font-size: 9.5pt; color: var(--muted); }
   .foot { margin-top: 18px; padding-top: 4px;
           border-top: 1px solid var(--line); font-size: 8pt; color: var(--muted); }
 `;
@@ -113,9 +137,13 @@ function tableHtml(s: Section): string {
   const dayRow = s.headerRow
     ? `<tr class="day-row"><th colspan="${s.columns.length}">${escapeHtml(s.headerRow)}</th></tr>`
     : '';
-  const body = s.rows.map(r => '<tr>' + r.map((v, i) => {
+  const ranked = s.columns[0]?.key === t('common.place');
+  const total = s.columns.length - 1;
+  const body = s.rows.map(r => `<tr${ranked && Number(r[0]) <= 3 ? ' class="podium"' : ''}>` + r.map((v, i) => {
     const c = s.columns?.[i];
-    const cls = c?.align === 'right' ? 'r' : c?.align === 'center' ? 'c' : (c?.key === 'name' || c?.key === 'home' || c?.key === 'away' ? 'name' : '');
+    const cls = c?.align === 'right' ? 'r' : c?.align === 'center' ? 'c' : (c?.key === 'name' || c?.key === 'home' || c?.key === 'away' ? 'name'
+        : i === 0 && ranked ? 'place' : c?.key === t('sail.sailNumber') ? 'nowrap' : '')
+        + (i === total && c?.key === t('sail.net') ? ' net' : '');
     return `<td class="${cls}">${escapeHtml(cellString(v))}</td>`;
   }).join('') + '</tr>').join('');
   return `<table><thead>${dayRow}<tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
@@ -139,11 +167,20 @@ export function renderReportHtml(report: Report): string {
   const logo = safeImage(m.logoDataUrl), sponsor = safeImage(m.sponsorDataUrl);
   // The document carries the app's variable names so the drawn bracket is painted
   // in the event's colours too.
-  const style = `:root { --accent1: ${m.accent1}; --accent-soft: ${tint(m.accent1, 0.1)}; --accent2: ${m.accent2}; --accent2-soft: ${tint(m.accent2, 0.1)};
+  const style = `:root { --accent1: ${m.accent1}; --on-accent: ${onColor(m.accent1)}; --accent-soft: ${tint(m.accent1, 0.1)}; --accent2: ${m.accent2}; --accent2-soft: ${tint(m.accent2, 0.1)};
     --acc: ${m.accent1}; --bg: ${m.background}; --panel: ${m.background}; --ink: ${m.ink}; --muted: ${m.muted}; --line: ${m.line}; --surface: ${m.surface}; }${m.background.toLowerCase() === '#ffffff' ? '' : `
   /* Print leaves the page margin white, so text needs its own distance from the coloured edge. */
   @media print { body { padding: 5mm; -webkit-box-decoration-break: clone; box-decoration-break: clone; } }`}`;
-  const body = report.sections.map(s => `
+  const body = report.sections.map(s => (s.diploma ? `
+    <section class="diploma">
+      ${logo ? `<img class="logo" src="${logo}" alt="" />` : ''}
+      <p class="word">${escapeHtml(t('dip.title'))}</p>
+      <p class="place">${escapeHtml(s.diploma.place)}</p>
+      <h1 class="who">${escapeHtml(s.diploma.name)}</h1>
+      ${s.diploma.boat ? `<p class="boat">${escapeHtml(s.diploma.boat)}</p>` : ''}
+      ${s.diploma.lines.map(x => `<p class="line">${escapeHtml(x)}</p>`).join('')}
+      <div class="signs">${s.diploma.signatures.map(x => `<span>${escapeHtml(x)}</span>`).join('')}</div>
+    </section>` : `
     <section class="${s.pageBreakBefore ? 'break' : ''}${s.bracket ? ' wide' : ''}">
       <h2>${escapeHtml(s.title)}</h2>
       ${s.sub ? `<p class="sub">${escapeHtml(s.sub)}</p>` : ''}
@@ -152,7 +189,7 @@ export function renderReportHtml(report: Report): string {
       ${s.bracket ? `<div class="spider">${s.bracket}</div>` : ''}
       ${s.rounds && !s.bracket ? roundsHtml(s) : ''}
       ${s.note ? `<p class="note">${escapeHtml(s.note)}</p>` : ''}
-    </section>`).join('');
+    </section>`)).join('');
   const notes = m.notes ? `
     <section>
       <h2>${escapeHtml(t('doc.notes'))}</h2>
@@ -164,12 +201,13 @@ export function renderReportHtml(report: Report): string {
 <html lang="${lang}"><head><meta charset="utf-8" />
 <title>${escapeHtml(m.docTitle || m.title)} — ${escapeHtml(m.kindLabel)}</title>
 <style>${style}${CSS}</style></head>
-<body>
+<body>${report.sections.some(s => s.diploma) ? body : `
   <div class="head head-${m.logoPlacement}">
     ${m.logoPlacement === 'top-left' && logo ? `<img class="logo" src="${logo}" alt="" />` : ''}
     <div class="titles${m.logoPlacement === 'center' ? ' centered' : ''}">
       ${m.logoPlacement === 'center' && logo ? `<img class="logo" src="${logo}" alt="" />` : ''}
       <h1>${escapeHtml(m.title)}</h1>
+      <p class="kind">${escapeHtml(m.kindLabel)}</p>
       ${m.subtitle ? `<p class="subtitle">${escapeHtml(m.subtitle)}</p>` : ''}
       ${m.edition ? `<p class="edition">${escapeHtml(m.edition)}</p>` : ''}
       ${m.contextLine ? `<p class="ctx">${escapeHtml(m.contextLine)}</p>` : ''}
@@ -180,6 +218,6 @@ export function renderReportHtml(report: Report): string {
   </div>
   ${body || '<p class="empty">' + t('doc.empty') + '</p>'}
   ${notes}
-  ${foot ? `<div class="foot">${foot}</div>` : ''}
+  ${foot ? `<div class="foot">${foot}</div>` : ''}`}
 </body></html>`;
 }

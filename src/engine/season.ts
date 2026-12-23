@@ -83,7 +83,7 @@ export interface SeasonTable {
 export function seasonOf(file: ProjectFile): SeasonRef | null {
   const s = file.tournament.season;
   if (!s || typeof s.id !== 'string' || !s.id.trim()) return null;
-  return { id: s.id.trim(), name: (s.name || s.id).trim() };
+  return { id: s.id.trim(), name: (s.name || s.id).trim(), best: Math.max(0, Math.trunc(Number(s.best) || 0)) };
 }
 
 /** Every season present in a set of projects, most-tagged first. */

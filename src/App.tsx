@@ -33,6 +33,13 @@ import SailingBoats from './ui/sailing/SailingBoats';
 import SailingRaces from './ui/sailing/SailingRaces';
 import SailingStandings from './ui/sailing/SailingStandings';
 import SailingSettings from './ui/sailing/SailingSettings';
+import SailingSchedule from './ui/sailing/SailingSchedule';
+import SailingOffice from './ui/sailing/SailingOffice';
+import SailingProtests from './ui/sailing/SailingProtests';
+import SailingDesk from './ui/sailing/SailingDesk';
+import Season from './ui/Season';
+import { isDuelRegatta } from './engine/regatta-ops';
+import { OfficeFeed } from './state/office';
 import { isFleetRegatta } from './engine/sailing-modes';
 import { disk } from './engine/storage';
 import type { Domain } from './engine/model';
@@ -49,15 +56,16 @@ export function navFor(d: Domain): NavGroup[] {
   const share: NavGroup = { title: 'nav.groupShare', items: [['export', 'nav.output'], ['personalize', 'nav.personalize'], ['publish', 'nav.publish']] };
   if (isFleetRegatta(f)) {
     return [
-      { title: 'nav.groupSetup', items: [['sailing-overview', 'nav.overview'], ['sailing-boats', 'sail.boats'], ['sailing-settings', 'nav.rules'], ['regulation', 'nav.regulation']] },
-      { title: 'nav.groupPlay', items: [['sailing-races', 'sail.races'], ['sailing-standings', 'nav.standings'], ['display', 'nav.display']] },
+      { title: 'nav.groupSetup', items: [['sailing-overview', 'nav.overview'], ['sailing-boats', 'sail.boats'], ['sailing-desk', 'desk.title'], ['sailing-schedule', 'nav.raceSchedule'], ['sailing-settings', 'nav.rules'], ['regulation', 'nav.regulation']] },
+      { title: 'nav.groupPlay', items: [['sailing-office', 'office.title'], ['sailing-races', 'sail.races'], ['sailing-protests', 'prot.title'], ['sailing-standings', 'nav.standings'], ['season', 'series.title'], ['display', 'nav.display']] },
       share,
     ];
   }
   return [
     { title: 'nav.groupSetup', items: [['overview', 'nav.overview'], ['participants', 'nav.participants'], ['rules', 'nav.rules'], ['regulation', 'nav.regulation']] },
     { title: 'nav.groupPlay', items: [
-      ['schedule', 'nav.schedule'], ['matches', 'nav.results'],
+      ['schedule', 'nav.schedule'], ...(isDuelRegatta(d) ? [['sailing-office', 'office.title'] as [Screen, keyof Dict]] : []), ['matches', 'nav.results'],
+      ...(isDuelRegatta(d) ? [['sailing-protests', 'prot.title'] as [Screen, keyof Dict]] : []),
       ...(hasBracket(f) ? [['bracket', 'nav.bracket'] as [Screen, keyof Dict]] : []),
       ['standings', hasPointTable(f) ? 'nav.standings' : 'st.finalTitle'], ['display', 'nav.display'],
     ] },
@@ -149,7 +157,7 @@ export default function App() {
 
   const inProject = hasProject && !APP_SCREENS.has(screen);
   return (
-    <div>
+    <OfficeFeed>
       <div className="topbar">
         <button className="brand" onClick={() => go('home')} title={`${APP_NAME} ${APP_VERSION}`}
           aria-current={screen === 'home' ? 'page' : undefined}>{t('nav.allEvents')}</button>
@@ -205,7 +213,7 @@ export default function App() {
           <ErrorBoundary key={screen}>{screenFor(screen, hasProject)}</ErrorBoundary>
         </main>
       </div>
-    </div>
+    </OfficeFeed>
   );
 }
 
@@ -236,6 +244,11 @@ function screenFor(screen: Screen, hasProject: boolean): ReactNode {
     case 'sailing-races': return <SailingRaces />;
     case 'sailing-standings': return <SailingStandings />;
     case 'sailing-settings': return <SailingSettings />;
+    case 'sailing-schedule': return <SailingSchedule />;
+    case 'sailing-office': return <SailingOffice />;
+    case 'sailing-protests': return <SailingProtests />;
+    case 'sailing-desk': return <SailingDesk />;
+    case 'season': return <Season />;
     default: return <Home />;
   }
 }

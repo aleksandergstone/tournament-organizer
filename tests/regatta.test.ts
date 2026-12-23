@@ -130,10 +130,10 @@ describe('finals', () => {
 
 describe('reading what the organizer typed', () => {
   it('reads pasted entries', () => {
-    expect(parseBoats('POL 123; Anna Nowak; YKP\n\nJan Lis\n45')).toEqual([
-      { sailNumber: 'POL 123', name: 'Anna Nowak', club: 'YKP' },
-      { sailNumber: '', name: 'Jan Lis', club: '' },
-      { sailNumber: '45', name: '', club: '' }]);
+    expect(parseBoats('POL 123; Anna Nowak, Ewa Maj; YKP\n\nJan Lis\n45')).toEqual([
+      { sailNumber: 'POL 123', names: ['Anna Nowak', 'Ewa Maj'], club: 'YKP' },
+      { sailNumber: '', names: ['Jan Lis'], club: '' },
+      { sailNumber: '45', names: [], club: '' }]);
   });
   it('reads a points table with either kind of comma', () => {
     expect(parseTable('25,18,15')).toEqual({ 1: 25, 2: 18, 3: 15 });

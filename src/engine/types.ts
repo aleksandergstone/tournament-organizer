@@ -316,7 +316,15 @@ export interface BoatClass {
   classRules?: string | null;
   /** Organizer notes */
   notes?: string | null;
+  /** Boats of this class are ranked by corrected time. Absent: the first across the line wins. */
+  handicap?: TimeSystem | null;
 }
+/** 'tot': time x rating. 'portsmouth': time x 1000 / number. 'tod': time - rating (s/nm) x distance. */
+export type TimeSystem = 'tot' | 'portsmouth' | 'tod';
+
+/** What the race office ticks off before a boat may race. */
+export const CHECK_KEYS = ['fee', 'licence', 'insurance', 'measure', 'consent'] as const;
+export type CheckKey = (typeof CHECK_KEYS)[number];
 
 /** A boat entry in a regatta */
 export interface Boat {
@@ -341,6 +349,8 @@ export interface Boat {
   skipperId?: Id | null;
   /** Crew member participant IDs */
   crewIds: Id[];
+  /** Everyone aboard besides the helm, whose name is the boat's `name`. */
+  crew?: Sailor[];
   /** Whether this boat is active in the regatta */
   active: boolean;
   /** Measurement certificate reference */
@@ -349,7 +359,20 @@ export interface Boat {
   sailCertificate?: string | null;
   /** Notes */
   notes?: string | null;
+  /** Handicap: a time factor, a Portsmouth number or seconds per mile, as the class sails. */
+  rating?: number | null;
+  /** Categories within the class, by name (see RegattaOps.categories). */
+  categories?: string[];
+  checks?: Partial<Record<CheckKey, boolean>>;
+  /** Phone or e-mail for the race office. Never published. */
+  contact?: string | null;
+  /** Earlier crews, each with the last race it sailed. */
+  pastCrews?: { until: number; name: string; crew: Sailor[] }[];
 }
+
+/** Who does what aboard. The helm is the boat's own `name`. */
+export const CREW_ROLES = ['crew', 'tactician', 'bow', 'jib', 'main', 'trimmer', 'navigator', 'other'] as const;
+export interface Sailor { name: string; role: (typeof CREW_ROLES)[number] }
 
 /** A crew member */
 export interface CrewMember {
@@ -441,6 +464,8 @@ export interface Race {
   windSpeed?: number | null;
   /** Results for this race */
   results: RaceResult[];
+  /** The finish as the committee wrote it down, kept beside whatever was corrected later. */
+  committee?: { importedAt: string; finishes: { boatId: Id; at: string }[]; codes: Record<Id, string> };
 }
 
 /** Result status codes per RRS Appendix A (standard uppercase codes) */
@@ -598,6 +623,52 @@ export interface SeriesStanding {
   corrections: CorrectionEntry[];
 }
 
+/** One day afloat. Hours are local, "HH:MM". */
+export interface RegattaDay { date: string; first: string; last: string; races: number; protestUntil: string }
+export type ProtestStatus = 'new' | 'scheduled' | 'decided' | 'withdrawn';
+export type ProtestOutcome = 'dismissed' | 'invalid' | 'penalised' | 'redress' | 'corrected';
+export interface Protest {
+  id: Id; no: number; at: string; kind: 'protest' | 'redress' | 'reopen' | 'score';
+  raceId: Id | null; boatId: Id | null; againstId: Id | null;
+  rule: string; text: string; contact: string;
+  source: 'app' | 'site'; late: boolean; status: ProtestStatus;
+  hearingAt: string | null; room: string; witnesses?: string;
+  outcome: ProtestOutcome | null; decision: string;
+  /** The result a decision changed, as it was before, so the decision can be taken back. */
+  applied?: { raceId: Id; boatId: Id; before: Pick<RaceResult, 'position' | 'status' | 'adjustment'>; match?: MatchResult } | null;
+}
+export interface RegattaNotice { id: Id; no?: number; at: string; title: string; text: string }
+/** Running the event: the timetable, protest time, protests and the notice board. */
+export interface RegattaOps {
+  days: RegattaDay[];
+  signals: [number, number, number];
+  /** Minutes between two classes, and from one race of a class to its next. */
+  gapMin: number; turnMin: number;
+  limitMin: number; windowMin: number; protestMin: number;
+  startsAt: string;
+  protests: Protest[];
+  notices: RegattaNotice[];
+  /** What each boat types to file a protest online. Never published. */
+  codes: Record<Id, string>;
+  /** Names of the categories scored on their own within a class: juniors, women, masters. */
+  categories: string[];
+  /** Boats of a club that count in the club standings. 0 = no club standings. */
+  clubTop: number;
+  /** Places that get a prize in every class and category. */
+  prizes: number;
+  checks: CheckKey[];
+  /** Entries through the website: whether they are open, until when, and those received. */
+  entryOpen: boolean; entryUntil: string;
+  entries: BoatEntry[];
+  /** Records of the panel (check-in, hearings) already taken over, so each is taken once. */
+  applied: string[];
+}
+/** An entry sent through the website, waiting for the organizer. */
+export interface BoatEntry {
+  id: Id; at: string; classId: Id; sailNumber: string; club: string; sailors: Sailor[];
+  categories: string[]; contact: string; note: string; status: 'new' | 'accepted' | 'rejected';
+}
+
 /** Sailing Instruction document */
 export interface SailingInstruction {
   id: Id;
@@ -710,6 +781,8 @@ export interface Group {
 export interface SeasonRef {
   id: string;
   name: string;
+  /** Regattas that count for each sailor, the best ones. 0 or absent = all. */
+  best?: number;
 }
 
 export interface Tournament {
@@ -740,7 +813,11 @@ export interface Tournament {
   season?: SeasonRef | null;
   /** Public-facing event information */
   publicInfo?: TournamentPublicInfo;
+  files?: EventFile[];
 }
+
+/** A PDF handed out with the event. The file itself lives in the device's own store and on the public page. */
+export interface EventFile { id: Id; title: string; name: string; size: number }
 
 export interface TournamentPublicInfo {
   shortDescription: string;
@@ -798,6 +875,7 @@ export interface ProjectFile {
   seriesStandings?: SeriesStanding[];
   /** Full sailing regatta configuration (extended model) */
   sailingConfig?: SailingRegattaConfig;
+  regatta?: RegattaOps;
   // Extended sailing data for new formats (Stage 2)
   boatHandicaps?: BoatHandicap[];
   matchRacePairings?: MatchRacePairing[];
@@ -831,6 +909,12 @@ export interface AppSettings {
   /** Random per tournament. The site lets only its holder change or delete the page. */
   publishOwnerKey?: string;
   publishVisibility?: 'unlisted' | 'public';
+  /** What the race committee types to open its panel on the public site. Empty = no panel. */
+  officePassword?: string;
+  /** The same for the protest committee and the race office, who see only their own part. */
+  juryPassword?: string; deskPassword?: string;
+  /** Who corrects results on this device, for the history of changes. */
+  officialName?: string;
   /**
    * The slug the live link was created with, pinned at activation.
    *
@@ -845,6 +929,8 @@ export interface AppSettings {
   /** Bumped on every send so a stale snapshot cannot overwrite a newer one. */
   publishRevision?: number;
   publishSentAt?: string;
+  /** PDFs already on the public page, as slug/file. */
+  publishFiles?: string[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

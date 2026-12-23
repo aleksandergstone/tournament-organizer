@@ -2,7 +2,7 @@
 // the tables that follow. Pure; `syncRaces` is called after every change, so the
 // plan always matches the entries and the rules, and sailed races never move.
 import type { Domain } from './model';
-import { Boat, BoatClass, Id, Race, RaceResult, RuleSet, uid } from './types';
+import { Boat, BoatClass, Id, Race, RaceResult, RuleSet, TimeSystem, uid } from './types';
 import { computeSailingStandings, countedRaces, SeriesCell, SeriesColumn, SeriesRow } from './sailing-scoring';
 import { num, t } from '../i18n';
 
@@ -30,6 +30,42 @@ export function entriesOf(d: Domain, classId: Id): Boat[] {
 
 function emptyResult(raceId: Id, boatId: Id): RaceResult {
   return { id: uid('rr'), raceId, boatId, position: null, points: 0, status: 'DNC' };
+}
+
+/** Codes with which a boat still has a place in the race. */
+const PLACED: ReadonlySet<string> = new Set(['FINISHED', 'SCP', 'ZFP', 'DPI', 'RDG']);
+
+/** Corrected time to the whole second, or null when something it needs is missing. */
+export function correctedTime(system: TimeSystem, elapsed: number | null | undefined, rating: number | null | undefined, miles?: number | null): number | null {
+  if (!elapsed || elapsed <= 0 || rating == null || !Number.isFinite(rating)) return null;
+  if (system === 'tod') return miles && miles > 0 ? Math.round(elapsed - rating * miles) : null;
+  if (rating <= 0) return null;
+  return Math.round(system === 'tot' ? elapsed * rating : elapsed * 1000 / rating);
+}
+
+/**
+ * Places on corrected time. Until every boat that finished has a time and a rating the
+ * places stay as they came across the line, because half a list would be a wrong list.
+ */
+export function rankByTime(d: Domain, r: Race, results: RaceResult[]): RaceResult[] {
+  const system = d.boatClasses?.find(c => c.id === r.classId)?.handicap;
+  if (!system) return results;
+  const rating = new Map((d.boats ?? []).map(b => [b.id, b.rating]));
+  const timed = results.map(x => ({ ...x, correctedSeconds: PLACED.has(x.status) ? correctedTime(system, x.elapsedSeconds, rating.get(x.boatId), r.distanceNm) : null }));
+  const placed = timed.filter(x => PLACED.has(x.status) && (x.position ?? 0) > 0);
+  if (!placed.length || placed.some(x => x.correctedSeconds == null)) return timed;
+  return timed.map(x => (placed.includes(x) ? { ...x, position: 1 + placed.filter(y => y.correctedSeconds! < x.correctedSeconds!).length } : x));
+}
+/** Boats that finished a corrected-time race but cannot be ranked yet. */
+export function untimed(d: Domain, r: Race): Id[] {
+  if (r.status !== 'finished' || !d.boatClasses?.find(c => c.id === r.classId)?.handicap) return [];
+  return r.results.filter(x => PLACED.has(x.status) && (x.position ?? 0) > 0 && x.correctedSeconds == null).map(x => x.boatId);
+}
+
+/** The people aboard in a given race: a crew changed during the regatta keeps the races it sailed. */
+export function crewAt(b: Boat, r: Pick<Race, 'number' | 'medalRace'>): Pick<Boat, 'name' | 'crew'> {
+  if (r.medalRace) return b;
+  return [...b.pastCrews ?? []].sort((x, y) => x.until - y.until).find(c => r.number <= c.until) ?? b;
 }
 
 function race(classId: Id, number: number, boatIds: Id[], old: Race | undefined, extra: Partial<Race> = {}): Race {
@@ -126,7 +162,8 @@ export function syncRaces(d: Domain): Domain {
   const out: Race[] = [];
 
   for (const cls of d.boatClasses ?? []) {
-    const old = (d.races ?? []).filter(r => r.classId === cls.id);
+    const old = (d.races ?? []).filter(r => r.classId === cls.id)
+      .map(r => (r.status === 'finished' ? { ...r, results: rankByTime(d, r, r.results) } : r));
     const series = old.filter(r => !r.medalRace);
     const boats = (d.boats ?? []).filter(b => b.classId === cls.id && b.active);
     const sailed = series.filter(r => r.status === 'finished');
@@ -233,9 +270,21 @@ export function raceName(d: Domain, r: Race): string {
   ].filter(Boolean).join(', ');
 }
 
+/** Everyone aboard, the helm first. */
+export function crewNames(b: Pick<Boat, 'name' | 'crew'>): string {
+  return [b.name, ...(b.crew ?? []).map(c => c.name)].filter(Boolean).join(', ');
+}
+
+/** Places in a race as scored: when a boat is disqualified, those behind it move up. */
+export function racePlaces(results: RaceResult[]): Map<string, number> {
+  const placed = results.filter(r => (r.position ?? 0) > 0);
+  return new Map(placed.map(r => [r.boatId, 1 + placed.filter(x => x.position! < r.position!).length]));
+}
+
 export function boatLabel(b: Boat | undefined): string {
   if (!b) return t('common.unknown');
-  return b.sailNumber && b.name && b.name !== b.sailNumber ? `${b.sailNumber} ${b.name}` : b.sailNumber || b.name;
+  const names = crewNames(b);
+  return b.sailNumber && names && names !== b.sailNumber ? `${b.sailNumber} ${names}` : b.sailNumber || names;
 }
 
 /** "3", "9 DNF", and dropped scores in brackets, the way regatta tables are printed. */
@@ -249,10 +298,10 @@ export function tableCells(d: Domain, x: RegattaTable): { columns: string[]; row
   const boats = new Map((d.boats ?? []).map(b => [b.id, b]));
   const clubs = x.rows.some(r => boats.get(r.boatId)?.club);
   return {
-    firstScore: clubs ? 3 : 2,
-    columns: [t('common.place'), t('sail.boat'), ...(clubs ? [t('sail.club')] : []), ...x.columns.map(c => c.label), t('sail.total'), t('sail.net')],
+    firstScore: clubs ? 4 : 3,
+    columns: [t('common.place'), t('sail.sailNumber'), t('sail.crew'), ...(clubs ? [t('sail.club')] : []), ...x.columns.map(c => c.label), t('sail.total'), t('sail.net')],
     rows: x.rows.map(r => [
-      String(r.rank), boatLabel(boats.get(r.boatId)), ...(clubs ? [boats.get(r.boatId)?.club ?? ''] : []),
+      String(r.rank), boats.get(r.boatId)?.sailNumber || '–', crewNames(boats.get(r.boatId) ?? { name: '' }), ...(clubs ? [boats.get(r.boatId)?.club ?? ''] : []),
       // A boat outside the final has no score there, rather than a zero.
       ...r.raceResults.map((c, i) => (r.finalist || !x.columns[i].final ? cellText(c) : '–')),
       num(r.totalPoints), num(r.netPoints),

@@ -889,7 +889,7 @@ tr.champion td.rank { color: var(--acc); }
    keeps a full-width target and a visible open state, so it never reads as a
    label or as missing content. */
 .collapse {
-  margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r);
+  margin: 12px 0; border: 1px solid var(--line); border-radius: var(--r);
   background: var(--panel-2);
 }
 .collapse > summary {
@@ -1273,3 +1273,18 @@ tr.inactive td { color: var(--muted); }
 .web-head p { margin: 3px 0 0; color: #cfdaea; }
 .web-head .web-facts { color: #b9c6da; font-size: 13px; }
 .web-lead { margin: 12px 0 0; }
+.crew-seats { grid-column: 1 / -1; display: grid; gap: 8px; }
+.crew-seats .row, .class-row { flex-wrap: wrap; margin-bottom: 8px; }
+.crew-seats input { flex: 2 1 180px; } .crew-seats select { flex: 1 1 140px; }
+.class-row > input { flex: 1 1 200px; max-width: 320px; }
+.row input[type='number'] { width: 80px; }
+.warn-text { color: var(--warn); font-size: var(--fs-xs); }
+.err-text { color: var(--bad); }
+.notes-text { white-space: pre-wrap; margin: 0; }
+ul.plain { list-style: none; padding: 0; margin: 0; }
+.wrap-head th { white-space: normal; vertical-align: bottom; }
+.wrap-head td, .wrap-head th { padding-inline: 6px; }
+.collapse + .panel, .panel + .collapse { margin-top: 14px; }
+.checks { grid-column: 1 / -1; border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.checks legend { padding: 0 0 6px; font-weight: 600; font-size: var(--fs-sm); }
+.checks label { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; }

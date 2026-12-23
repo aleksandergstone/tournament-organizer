@@ -9,7 +9,7 @@
 import { buildSnapshot, type BuildInput, type PublishVisibility, type Snapshot } from './publish';
 import { BUILT_IN_PUBLISH_TOKEN, PUBLISH_ENDPOINT, publishSlug } from './publish-slug';
 import { PublishError, publishSnapshot } from './publish-client';
-import { logoForPublish } from './publish-logo';
+import { jpegLogo, logoForPublish } from './publish-logo';
 import type { Domain } from './model';
 import { isFleetRegatta } from './sailing-modes';
 import type { AppSettings } from './types';
@@ -47,7 +47,7 @@ export function snapshotFor(
   source: Domain,
   settings: AppSettings,
   target: PublishTarget,
-  logoUrl?: string | null,
+  logo?: { url: string | null; jpeg: string | null } | null,
 ): Snapshot {
   const info = source.tournament.publicInfo;
   const input: BuildInput = {
@@ -57,12 +57,14 @@ export function snapshotFor(
     groups: source.groups,
     resources: source.resources,
     regatta: isFleetRegatta(source.tournament.format) ? source : undefined,
+    office: source,
     slug: target.slug,
     visibility: target.visibility,
     revision: (settings.publishRevision ?? 0) + 1,
     description: info?.shortDescription ?? '',
     organizer: info?.organiser ?? null,
-    logoUrl: logoUrl ?? null,
+    logoUrl: logo?.url ?? null,
+    logoJpeg: logo?.jpeg ?? null,
   };
   return buildSnapshot(input);
 }
@@ -81,6 +83,8 @@ export async function sendSnapshot(target: PublishTarget, snapshot: Snapshot): P
 }
 
 /** The logo as it should travel, or null. Safe to call on every publish. */
-export function publishLogo(tournament: { branding?: { logoDataUrl?: string; logoPlacement?: string } }): Promise<string | null> {
-  return logoForPublish(tournament.branding?.logoPlacement === 'none' ? null : tournament.branding?.logoDataUrl);
+export async function publishLogo(tournament: { branding?: { logoDataUrl?: string; logoPlacement?: string } }): Promise<{ url: string | null; jpeg: string | null }> {
+  const src = tournament.branding?.logoPlacement === 'none' ? null : tournament.branding?.logoDataUrl;
+  const [url, jpeg] = await Promise.all([logoForPublish(src), jpegLogo(src)]);
+  return { url, jpeg };
 }

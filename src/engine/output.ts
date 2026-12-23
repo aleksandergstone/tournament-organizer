@@ -15,13 +15,15 @@ import { bracketParts, buildBracketTree, knockoutPlaces } from './bracket-view';
 import { renderBracketHtml } from './bracket-html';
 import { isDormantReset } from './double';
 import { computeStandings } from './standings';
-import { Group, Match, MatchStatus, Participant, StandingRow, Tournament, VenueResource } from './types';
+import { Boat, Group, Match, MatchStatus, Participant, Race, StandingRow, Tournament, VenueResource } from './types';
 import { disciplineOf, participantLabel, venueLabel } from './discipline';
 import type { Domain } from './model';
-import { boatLabel, raceName, regattaResults, tableCells } from './regatta';
+import { boatLabel, crewAt, crewNames, raceName, regattaResults, tableCells, racePlaces } from './regatta';
+import { officePlan, opsOf, racesInOrder, dayKey, hourOf, sideName } from './regatta-ops';
+import { categoryTables, clubTable, prizeList } from './regatta-tables';
 import { t, getLocale, INTL_LOCALES, type Dict, num } from '../i18n';
 
-export type ReportKind = 'standings' | 'matches' | 'schedule' | 'bracket' | 'groups' | 'regulation';
+export type ReportKind = 'standings' | 'matches' | 'schedule' | 'bracket' | 'groups' | 'regulation' | 'hearings' | 'prizes' | 'diplomas';
 
 /** Labels and hints are dictionary keys: the Output screen translates them. */
 export const REPORT_KINDS: { kind: ReportKind; label: keyof Dict; hint: keyof Dict }[] = [
@@ -31,11 +33,16 @@ export const REPORT_KINDS: { kind: ReportKind; label: keyof Dict; hint: keyof Di
   { kind: 'bracket', label: 'out.kind.bracket', hint: 'out.kind.bracketHint' },
   { kind: 'groups', label: 'out.kind.groups', hint: 'out.kind.groupsHint' },
   { kind: 'regulation', label: 'out.kind.regulation', hint: 'out.kind.regulationHint' },
+  { kind: 'hearings', label: 'doc.hearings', hint: 'doc.hearingsHint' },
+  { kind: 'prizes', label: 'doc.prizes', hint: 'doc.prizesHint' },
+  { kind: 'diplomas', label: 'doc.diplomas', hint: 'doc.diplomasHint' },
 ];
 
 export interface ReportInput {
   /** A fleet regatta: its documents are built from boats and races instead of matches. */
   regatta?: Domain;
+  /** A regatta of duels: needed for its hearing list only. */
+  office?: Domain;
   tournament: Tournament;
   participants: Participant[];
   groups: Group[];
@@ -72,6 +79,10 @@ export interface Section {
   headerRow?: string;
   /** Free-running prose (a regulation): rendered line-for-line, never as a table. */
   prose?: string;
+  /** The boat class, when there are several. */
+  group?: string;
+  /** A whole page given to one winner instead of a table. */
+  diploma?: { place: string; name: string; boat: string; lines: string[]; signatures: string[] };
   /** Start on a fresh page \u2014 keeps a title from being split from its table. */
   pageBreakBefore?: boolean;
 }
@@ -466,7 +477,7 @@ function bracketTreeSections(c: Ctx, matches: Match[], title: string, id: string
 
 /** A regatta has its own documents under the same kinds. */
 export const REGATTA_DOCS: Partial<Record<ReportKind, [keyof Dict, keyof Dict]>> = {
-  standings: ['sail.seriesTable', 'sail.docStandingsHint'], matches: ['sail.docResults', 'sail.docResultsHint'], groups: ['sail.docStart', 'sail.docStartHint'],
+  standings: ['sail.seriesTable', 'sail.docStandingsHint'], matches: ['sail.docResults', 'sail.docResultsHint'], groups: ['sail.docStart', 'sail.docStartHint'], schedule: ['sail.docSchedule', 'sail.docScheduleHint'],
 };
 
 function buildMeta(c: Ctx, kind: ReportKind, regatta: boolean, generatedAt?: string): ReportMeta {
@@ -548,42 +559,119 @@ function buildSections(c: Ctx, kind: ReportKind): Section[] {
     case 'schedule': return scheduleSections(c);
     case 'bracket': return [...bracketSections(c), ...inlineReg];
     case 'regulation': return reg ? [reg] : [];
+    // Built from boats and races, see regattaSections.
+    case 'hearings': case 'prizes': case 'diplomas': return [];
   }
 }
 
+/** Seconds as a race time: 1:02:07. */
+export const clock = (s: number | null | undefined): string => {
+  if (s == null) return '–';
+  const x = Math.max(0, Math.round(s));
+  return `${Math.floor(x / 3600)}:${String(Math.floor(x / 60) % 60).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+};
+
+/** The hearing list for the notice board, in the order they are held. Works for every kind of regatta. */
+export function hearingSections(d: Domain): Section[] {
+  const races = new Map(officePlan(d).races.map(r => [r.id, r.name]));
+  const list = opsOf(d).protests.filter(p => p.status === 'new' || p.status === 'scheduled');
+  if (!list.length) return [];
+  const days = new Map<string, typeof list>();
+  for (const p of [...list].sort((a, b) => (a.hearingAt ?? '9').localeCompare(b.hearingAt ?? '9') || a.no - b.no)) {
+    const day = p.hearingAt ? dayKey(p.hearingAt) : ''; days.set(day, [...days.get(day) ?? [], p]);
+  }
+  return [...days].map(([day, rows]) => ({
+    id: `hear-${day}`, title: day ? fmtDateFull(day) : t('prot.unscheduled'),
+    columns: [t('doc.no'), t('prot.hour'), t('prot.room'), t('prot.kind'), t('prot.race'), t('prot.by'), t('prot.against'), t('prot.witnesses')].map(label => ({ key: label, label })),
+    rows: rows.map(p => [p.no, p.hearingAt ? hourOf(p.hearingAt) : '–', p.room, t(`prot.kind.${p.kind}`), races.get(p.raceId ?? '') ?? '', sideName(d, p.boatId) || t('prot.committee'), sideName(d, p.againstId), p.witnesses ?? '']),
+  }));
+}
+
 export function regattaSections(d: Domain, kind: ReportKind): Section[] {
+  if (kind === 'hearings') return hearingSections(d);
   const boats = new Map((d.boats ?? []).map(b => [b.id, b]));
   const races = d.races ?? [];
   const left = (label: string) => ({ key: label, label });
   const right = (label: string) => ({ key: label, label, align: 'right' as const });
+  // A boat is one line everywhere: its number, everyone aboard and the club.
+  const boatHead = [left(t('sail.sailNumber')), left(t('sail.crew')), left(t('sail.club'))];
+  const boatCells = (b: Boat | undefined, r?: Race) => [b?.sailNumber || '–', b ? crewNames(r ? crewAt(b, r) : b) : '', b?.club ?? ''];
+  const several = (d.boatClasses ?? []).length > 1;
+  /** "Provisional results, subject to protests. 13 June 2026, 14:32" */
+  const status = (rs: Race[]) => {
+    const done = rs.filter(r => r.status === 'finished');
+    const when = done.map(r => r.publishedAt ?? '').sort().pop();
+    return [t(done.every(r => r.publicationStatus === 'official') ? 'sail.official' : 'sail.provisional'), when ? t('sail.asOf', { time: `${fmtDateFull(when)}, ${hourOf(when)}` }) : ''].filter(Boolean).join('. ');
+  };
+  const classOf = (id: string) => ((d.boatClasses ?? []).length > 1 ? d.boatClasses!.find(c => c.id === id)?.name : undefined);
   if (kind === 'standings') {
     const results = regattaResults(d);
-    return results.flatMap(r => {
+    const extra: Section[] = categoryTables(d).map(c => ({
+      id: `${c.cls.id}-${c.category}`, group: classOf(c.cls.id), title: [several ? c.cls.name : '', c.category].filter(Boolean).join(', '), note: t('sail.categoryNote'),
+      columns: [left(t('common.place')), ...boatHead, right(t('sail.net'))], rows: c.rows.map(x => [x.place, ...boatCells(x.boat), x.net ?? '–']),
+    }));
+    const clubs = clubTable(d);
+    if (clubs.length) extra.push({
+      id: 'clubs', title: t('sail.clubTable'), note: t('sail.clubNote', { n: opsOf(d).clubTop }),
+      columns: [left(t('common.place')), left(t('sail.club')), right(t('sail.clubScores')), right(t('common.points'))], rows: clubs.map(c => [c.place, c.club, c.counted.join(' + '), c.points]),
+    });
+    return [...results.flatMap(r => {
+      const sub = status(races.filter(x => x.classId === r.cls.id));
       const name = (title: string) => [results.length > 1 ? r.cls.name : '', title].filter(Boolean).join(', ');
       const places: Section[] = r.places && r.tables.length > 1 ? [{
-        id: `${r.cls.id}-places`, title: name(t('st.finalTitle')), columns: [left(t('common.place')), left(t('sail.boat')), left(t('sail.club'))],
-        rows: r.places.map(p => [p.place, boatLabel(boats.get(p.boatId)), boats.get(p.boatId)?.club ?? '']),
+        id: `${r.cls.id}-places`, group: classOf(r.cls.id), title: name(t('st.finalTitle')), sub, columns: [left(t('common.place')), ...boatHead],
+        rows: r.places.map(p => [p.place, ...boatCells(boats.get(p.boatId))]),
       }] : [];
       return [...places, ...r.tables.filter(x => x.columns.length > 0).map(x => {
         const { columns, rows, firstScore } = tableCells(d, x);
-        return { id: x.key, title: name(x.title) || t('sail.seriesTable'), columns: columns.map((c, i) => (i >= firstScore ? right(c) : left(c))), rows, note: t('sail.legend') };
+        return { id: x.key, title: name(x.title) || t('sail.seriesTable'), sub, columns: columns.map((c, i) => (i >= firstScore ? right(c) : left(c))), rows, note: t('sail.legend'), group: classOf(r.cls.id) };
       })];
-    });
+    }), ...extra];
+  }
+  if (kind === 'prizes') {
+    return prizeList(d).map((g, i) => ({
+      id: `prize-${i}`, title: [g.cls ? (several || !g.category ? g.cls.name : '') : t('sail.clubTable'), g.category].filter(Boolean).join(', '),
+      columns: [left(t('common.place')), ...(g.cls ? [left(t('sail.crew')), left(t('sail.sailNumber')), left(t('sail.club'))] : [left(t('sail.club'))])],
+      rows: g.rows.map(x => (g.cls ? [x.place, x.name, x.sail || '–', x.club] : [x.place, x.name])),
+    }));
+  }
+  if (kind === 'diplomas') {
+    const { name, location, dates } = d.tournament;
+    const when = [location, dates.end || dates.start ? fmtDateFull((dates.end || dates.start)!) : ''].filter(Boolean).join(', ');
+    return prizeList(d).flatMap(g => g.rows.map((x, i) => ({
+      id: `dip-${g.cls?.id ?? 'club'}-${g.category}-${i}`, title: x.name,
+      diploma: {
+        place: t('dip.place', { n: x.place }), name: x.name, boat: [x.sail, x.club].filter(Boolean).join(', '),
+        lines: [[g.cls ? t('dip.class', { name: g.cls.name }) : t('sail.clubTable'), g.category].filter(Boolean).join(', '), d.tournament.branding?.eventTitle || name, when].filter(Boolean),
+        signatures: [t('dip.officer'), t('dip.organizer')],
+      },
+    })));
   }
   if (kind === 'matches') {
     return races.filter(r => r.status === 'finished').map(r => {
-      const codes = r.results.some(x => x.status !== 'FINISHED');
+      const timed = r.results.some(x => x.correctedSeconds != null);
+      const codes = r.results.some(x => x.status !== 'FINISHED'), places = racePlaces(r.results);
       return {
-        id: r.id, title: raceName(d, r), columns: [left(t('common.place')), left(t('sail.boat')), ...(codes ? [left(t('sail.code'))] : [])],
+        id: r.id, group: classOf(r.classId), title: raceName(d, r), sub: status([r]),
+        columns: [left(t('common.place')), ...boatHead, ...(timed ? [right(t('sail.rating')), right(t('sail.elapsed')), right(t('sail.corrected'))] : []), ...(codes ? [left(t('sail.code'))] : [])],
         rows: [...r.results].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity))
-          .map(x => [x.position ?? '–', boatLabel(boats.get(x.boatId)), ...(codes ? [x.status === 'FINISHED' ? '' : t(`sail.code.${x.status}` as keyof Dict)] : [])]),
+          .map(x => [places.get(x.boatId) ?? '–', ...boatCells(boats.get(x.boatId), r), ...(timed ? [boats.get(x.boatId)?.rating ?? '–', clock(x.elapsedSeconds), clock(x.correctedSeconds)] : []), ...(codes ? [x.status === 'FINISHED' ? '' : t(`sail.code.${x.status}` as keyof Dict)] : [])]),
       };
     });
   }
+  if (kind === 'schedule') {
+    const { signals } = opsOf(d);
+    const days = new Map<string, Race[]>();
+    for (const r of racesInOrder(d)) if (r.scheduledStart) days.set(dayKey(r.scheduledStart), [...days.get(dayKey(r.scheduledStart)) ?? [], r]);
+    return [...days].map(([day, list]) => ({
+      id: day, title: fmtDateFull(day), columns: [left(t('sch.warning')), left(t('sch.start')), left(t('sail.races')), right(t('sail.boats'))],
+      rows: list.map(r => [hourOf(new Date(Date.parse(r.scheduledStart!) - signals[0] * 60_000).toISOString()), hourOf(r.scheduledStart!), raceName(d, r), r.results.length]),
+    }));
+  }
   // Start lists: the entries of each class, then who sails in which group.
   const entries = (d.boatClasses ?? []).map(c => ({
-    id: c.id, title: c.name, columns: [left(t('sail.sailNumber')), left(t('sail.helm')), left(t('sail.club'))],
-    rows: (d.boats ?? []).filter(b => b.classId === c.id && b.active).map(b => [b.sailNumber, b.name, b.club ?? '']),
+    id: c.id, title: c.name, group: classOf(c.id), columns: boatHead,
+    rows: (d.boats ?? []).filter(b => b.classId === c.id && b.active).map(b => boatCells(b)),
   })).filter(s => s.rows.length > 0);
   const split = races.filter(r => (r.flightId || r.medalRace) && r.status !== 'cancelled');
   return split.length === 0 ? entries : [...entries, {
@@ -600,7 +688,8 @@ export function buildReport(input: ReportInput, kind: ReportKind): Report {
     const sections = regattaSections(input.regatta, kind);
     return { kind, meta: buildMeta(c, kind, true, input.generatedAt), sections: kind === 'standings' && reg && c.b.regulation.includeInDocs ? [...sections, reg] : sections };
   }
-  return { kind, meta: buildMeta(c, kind, !!input.regatta, input.generatedAt), sections: buildSections(c, kind) };
+  const sections = kind === 'hearings' && input.office ? hearingSections(input.office) : buildSections(c, kind);
+  return { kind, meta: buildMeta(c, kind, !!input.regatta, input.generatedAt), sections };
 }
 
 /** Every row of a report, flattened \u2014 the basis for CSV export. */

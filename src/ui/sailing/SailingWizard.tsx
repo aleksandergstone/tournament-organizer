@@ -4,7 +4,7 @@ import { BoatClass, CompetitionFormat, RuleSet, Tournament, uid } from '../../en
 import { blankTournament } from '../../engine/model';
 import { validateTournament } from '../../engine/validate';
 import { duelFormat, regattaRules, SAILING_MODES } from '../../engine/sailing-modes';
-import { Alert, Field, Page, Panel } from '../kit';
+import { Alert, Field, NumberInput, Page, Panel } from '../kit';
 import RegattaRules, { regattaIssues } from './RegattaRules';
 import { useT, type Dict } from '../../i18n';
 
@@ -16,13 +16,18 @@ export default function SailingWizard() {
   const [dates, setDates] = useState<Tournament['dates']>({ start: null, end: null });
   const [format, setFormat] = useState<CompetitionFormat>('fleet-racing');
   const [rules, setRules] = useState<RuleSet>(() => regattaRules('fleet-racing'));
-  const [className, setClassName] = useState('');
+  const [classes, setClasses] = useState([{ name: '', size: 1 }]);
   const [tried, setTried] = useState(false);
   const duel = duelFormat(format);
+
+  const key = (x: string) => x.trim().toLowerCase();
+  const twice = classes.find((c, i) => c.name.trim() && classes.findIndex(x => key(x.name) === key(c.name)) !== i);
+  const setClass = (i: number, patch: Partial<(typeof classes)[number]>) => setClasses(all => all.map((c, k) => (k === i ? { ...c, ...patch } : c)));
 
   const issues = [
     ...validateTournament({ name, sport: 'x', format: duel ?? format, dates, rules }).filter(i => ['name', 'dates'].includes(i.field)),
     ...(duel ? [] : regattaIssues(rules, t)),
+    ...(duel || !twice ? [] : [{ field: 'classes', message: t('sail.errClass', { name: twice.name.trim() }) }]),
   ];
   const err = (field: string) => (tried ? issues.find(i => i.field === field)?.message : undefined);
 
@@ -36,8 +41,10 @@ export default function SailingWizard() {
       individualOrTeam: 'team', format: duel ?? format, rules,
     };
     if (duel) { newProject(tournament, {}, 'participants'); return; }
-    const cls: BoatClass = { id: uid('class'), name: className.trim() || t('sail.openClass') };
-    newProject(tournament, { boatClasses: [cls], boats: [], races: [] }, 'sailing-boats');
+    const named = classes.filter(c => c.name.trim());
+    const list: BoatClass[] = (named.length ? named : [{ name: t('sail.openClass'), size: classes[0].size }])
+      .map(c => ({ id: uid('class'), name: c.name.trim(), crewSize: c.size }));
+    newProject(tournament, { boatClasses: list, boats: [], races: [] }, 'sailing-boats');
   };
 
   return (
@@ -86,11 +93,16 @@ export default function SailingWizard() {
       ) : (
         <>
           <Panel title={t('sailing.wizardStepClass')}>
-            <div className="grid2">
-              <Field field="className" label={t('sail.className')} hint={t('sail.classHint')}>
-                <input value={className} onChange={e => setClassName(e.target.value)} placeholder={t('sail.classPlaceholder')} />
-              </Field>
-            </div>
+            <p className="f-hint">{t('sail.classHint')}</p>
+            {classes.map((c, i) => (
+              <div className="row class-row" key={i}>
+                <input value={c.name} autoFocus={i > 0 && !c.name} aria-label={`${t('sail.className')} ${i + 1}`} placeholder={t('sail.classPlaceholder')} onChange={e => setClass(i, { name: e.target.value })} />
+                <label className="row">{t('sail.crewSize')} <NumberInput value={c.size} min={1} max={30} onChange={n => setClass(i, { size: n })} /></label>
+                {classes.length > 1 && <button type="button" className="btn sm quiet" onClick={() => setClasses(all => all.filter((_, k) => k !== i))}>{t('common.remove')}</button>}
+              </div>
+            ))}
+            {err('classes') && <p className="err-text">{err('classes')}</p>}
+            <button type="button" className="btn" onClick={() => setClasses(all => [...all, { name: '', size: 1 }])}>{t('sail.addClass')}</button>
           </Panel>
           <h2 className="section-title">{t('sailing.wizardStepSetup')}</h2>
           <RegattaRules key={format} format={format} rules={rules} set={patch => setRules(r => ({ ...r, ...patch }))} />

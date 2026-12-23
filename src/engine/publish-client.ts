@@ -6,6 +6,7 @@
 // publish is the token, which never leaves this machine.
 
 import type { Snapshot } from './publish';
+import type { Desk, Entry, Role } from './committee';
 
 export interface PublishConfig {
   /** The site's origin, e.g. https://results.example */
@@ -87,6 +88,27 @@ export async function publishSnapshot(cfg: PublishConfig, snapshot: Snapshot): P
  */
 export async function revokePublished(cfg: PublishConfig): Promise<void> {
   await send(`${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/revoke`, cfg, { slug: cfg.slug }, [404, 409]);
+}
+
+/** What only the organizer's app may do with the judges' panel: set it up, and fetch what was recorded. */
+export async function setUpOffice(cfg: PublishConfig, body: { passwords: Partial<Record<Role, string>>; codes: Record<string, string>; desk: Desk }): Promise<void> {
+  await send(`${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/office`, cfg, body);
+}
+export interface SiteProtest { id: string; at: string; boatId: string; raceId: string | null; againstId: string | null; kind: string; rule: string; text: string; contact: string; late: boolean; witnesses?: string }
+export interface SiteEntry { id: string; at: string; classId: string; sailNumber: string; club: string; names: string[]; categories: string[]; contact: string; note: string }
+/** `settled` are the online entries already accepted or turned down here: the site forgets them. */
+export async function pullOffice(cfg: PublishConfig, settled: string[] = []): Promise<{ log: Entry[]; protests: SiteProtest[]; entries: SiteEntry[] }> {
+  const res = await send(`${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/pull`, cfg, { settled }) as { log?: Entry[]; protests?: SiteProtest[]; entries?: SiteEntry[] };
+  return { log: res.log ?? [], protests: res.protests ?? [], entries: res.entries ?? [] };
+}
+/** Puts one PDF beside the event, or takes it away when `bytes` is null. */
+export async function sendFile(cfg: PublishConfig, id: string, bytes: Blob | null): Promise<void> {
+  let res: Response;
+  const url = `${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/file`;
+  try {
+    res = await fetch(url, { method: 'POST', body: bytes ?? '', headers: { 'content-type': 'application/pdf', 'x-publish-token': cfg.token, 'x-owner-key': cfg.ownerKey ?? '', 'x-file-id': id } });
+  } catch { throw new PublishError('network', url); }
+  if (!res.ok) throw new PublishError(res.status === 409 ? 'taken' : 'http', url);
 }
 
 /** Whether the site already holds this event, and at what revision. */

@@ -1,119 +1,90 @@
-// Season screen — the tag on this tournament, plus the classification across
-// every saved tournament that shares it.
-//
-// The season is not a separate store: it is read from the projects the app
-// already has, so nothing has to be kept in step by hand.
+// The series of several regattas. Not a separate store: it is worked out from the
+// projects saved on this device that carry the same series tag.
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../state/store';
 import { ProjectFile, uid } from '../engine/types';
 import { disk } from '../engine/storage';
-import { buildSeason, seasonsIn, seasonOf, SEASON_POINTS } from '../engine/season';
-import { Alert, Empty, Field, Page, Panel } from './kit';
+import { seasonsIn, seasonOf } from '../engine/season';
+import { regattaSeries, type SeriesEntry } from '../engine/regatta-tables';
+import { isFleetRegatta } from '../engine/sailing-modes';
+import { fmtDateFull } from '../engine/output';
+import { Alert, Empty, Field, NumberInput, Page, Panel } from './kit';
 import { useT, num } from '../i18n';
+
+function Table({ rows, club }: { rows: SeriesEntry[]; club?: boolean }) {
+  const t = useT();
+  return (
+    <div className="table-wrap"><table>
+      <thead><tr>
+        <th className="rank">{t('common.place')}</th><th>{t(club ? 'sail.club' : 'sail.helmName')}</th>{!club && <th>{t('sail.club')}</th>}
+        <th className="num">{t('season.events')}</th><th>{t('season.scores')}</th><th className="num">{t('season.pointsTotal')}</th>
+      </tr></thead>
+      <tbody>{rows.map(r => (
+        <tr key={r.name}>
+          <td className="rank">{r.place}</td><td className="name">{r.name}</td>{!club && <td className="muted">{r.club}</td>}
+          <td className="num">{r.events}</td><td className="muted">{r.counted.join(' + ')}</td><td className="num"><b>{num(r.points)}</b></td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  );
+}
 
 export default function Season() {
   const t = useT();
   const { domain, update } = useApp();
-  const [files, setFiles] = useState<ProjectFile[]>([]);
+  const [saved, setSaved] = useState<ProjectFile[]>([]);
   const [err, setErr] = useState('');
-  const [tick, setTick] = useState(0);
   const current = seasonOf({ tournament: domain.tournament } as ProjectFile);
   const [name, setName] = useState(current?.name ?? '');
-  const [picked, setPicked] = useState<string | null>(current?.id ?? null);
 
   useEffect(() => {
     let alive = true;
-    Promise.resolve(disk.loadAll())
-      .then(all => { if (alive) setFiles(Object.values(all)); })
-      .catch(() => { if (alive) setErr(t('err.actionFailed')); });
+    Promise.resolve(disk.loadAll()).then(all => { if (alive) setSaved(Object.values(all)); }).catch(() => { if (alive) setErr(t('err.actionFailed')); });
     return () => { alive = false; };
-  }, [tick, t]);
+  }, [t]);
 
-  const seasons = useMemo(() => seasonsIn(files), [files]);
-  const table = useMemo(
-    () => (picked ? buildSeason(files, picked, seasons.find(s => s.id === picked)?.name ?? '') : null),
-    [files, picked, seasons]);
+  // The open regatta counts as it is on the screen, not as it was last saved.
+  const files = useMemo(() => [...saved.filter(f => f.tournament.id !== domain.tournament.id), domain as unknown as ProjectFile]
+    .filter(f => isFleetRegatta(f.tournament.format)), [saved, domain]);
+  const known = useMemo(() => seasonsIn(files), [files]);
+  const series = useMemo(() => (current ? regattaSeries(files, current.id, current.best) : null), [files, current?.id, current?.best]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assign = () => {
     const trimmed = name.trim();
     if (!trimmed) { setErr(t('season.empty')); return; }
-    const id = current?.id ?? uid('season');
-    update(d => ({ ...d, tournament: { ...d.tournament, season: { id, name: trimmed } } }), 'season.assign');
-    setPicked(id); setErr(''); setTick(n => n + 1);
-  };
-  const untag = () => {
-    update(d => ({ ...d, tournament: { ...d.tournament, season: null } }), 'season.assign');
-    setPicked(null); setTick(n => n + 1);
+    // The same name means the same series, whichever regatta it is typed in.
+    const same = known.find(s => s.name.toLowerCase() === trimmed.toLowerCase());
+    const twin = same && files.map(seasonOf).find(s => s?.id === same.id && s.best);
+    update(d => ({ ...d, tournament: { ...d.tournament, season: { id: same?.id ?? uid('season'), name: same?.name ?? trimmed, best: twin?.best ?? 0 } } }), 'season.assign');
+    setErr('');
   };
 
   return (
-    <Page title={t('season.title')} sub={t('season.sub')}>
+    <Page title={t('series.title')} sub={t('series.sub')}>
       {err && <Alert tone="err">{err}</Alert>}
-
-      <Panel title={t('season.name')}>
-        <div className="grid2">
-          <Field label={t('season.name')} hint={t('season.countsHint')}>
-            <input value={name} onChange={e => setName(e.target.value)} placeholder={t('season.namePlaceholder')} />
+      <Panel title={t('series.this')}>
+        <form className="row" onSubmit={e => { e.preventDefault(); assign(); }}>
+          <Field label={t('series.name')} hint={t('series.nameHint')}>
+            <input value={name} list="series-known" onChange={e => setName(e.target.value)} />
+            <datalist id="series-known">{known.map(s => <option key={s.id} value={s.name} />)}</datalist>
           </Field>
-          <Field label={t('season.current')} hint={current ? current.id : t('season.none')}>
-            <div className="row">
-              <button className="btn primary" onClick={assign}>{t('season.assign')}</button>
-              {current && <button className="btn ghost" onClick={untag}>{t('common.remove')}</button>}
-            </div>
+          <button className="btn primary" type="submit" disabled={!name.trim() || name.trim() === current?.name}>{t('series.join')}</button>
+          {current && <button className="btn quiet" type="button" onClick={() => { setName(''); update(d => ({ ...d, tournament: { ...d.tournament, season: null } }), 'season.assign'); }}>{t('series.leave')}</button>}
+        </form>
+        {current && (
+          <Field label={t('series.best')} hint={t('series.bestHint')}>
+            <NumberInput value={current.best ?? 0} min={0} max={50} onChange={n => update(d => ({ ...d, tournament: { ...d.tournament, season: { ...current, best: n } } }), 'season.assign')} />
           </Field>
-        </div>
+        )}
       </Panel>
-
-      {seasons.length > 0 && (
-        <Panel title={t('season.tagged')}>
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            {seasons.map(s => (
-              <button key={s.id} className={'btn' + (picked === s.id ? ' primary' : '')} onClick={() => setPicked(s.id)}>
-                {s.name} · {s.count}
-              </button>
-            ))}
-          </div>
-        </Panel>
-      )}
-
-      {!table || table.counted === 0 ? (
-        <Empty title={t('season.empty')} hint={t('season.emptyHint')} />
-      ) : (
-        <Panel title={table.name} sub={t('season.tableSub')}
-          actions={<span className="muted">{t('season.events')}: {table.counted}</span>}>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th className="rank">#</th>
-                  <th>{t('st.colWho')}</th>
-                  <th className="num">{t('season.events')}</th>
-                  <th className="num">{t('season.pointsTotal')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {table.rows.map(r => (
-                  <tr key={r.key} className={r.rank === 1 ? 'champion' : ''}>
-                    <td className="rank num">{r.rank}</td>
-                    <td className="name">{r.name}</td>
-                    <td className="num">{r.events}</td>
-                    <td className="num"><b>{num(r.points)}</b></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="table-note">{`${t('season.pointsTotal')}: ${SEASON_POINTS.join(' · ')}`}</p>
-        </Panel>
-      )}
-
-      {table && table.events.length > 0 && (
-        <Panel title={t('season.clubRank')} sub={t('season.clubRankSub')}>
-          <ul>
-            {table.events.map(e => (
-              <li key={e.tournament.id}>{e.tournament.name} — {e.tournament.dates?.start ?? e.tournament.createdAt.slice(0, 10)}</li>
-            ))}
-          </ul>
+      {!series || series.counted === 0 ? <Empty title={t('series.none')} hint={t('series.noneHint')} /> : <>
+        {series.classes.map(c => <Panel key={c.name} title={c.name}><Table rows={c.rows} /></Panel>)}
+        {series.clubs.length > 0 && <Panel title={t('sail.clubTable')}><Table rows={series.clubs} club /></Panel>}
+        <p className="table-note">{t('series.note')}</p>
+      </>}
+      {series && (
+        <Panel title={t('series.regattas', { n: series.events.length })}>
+          <ul className="plain">{series.events.map(e => <li key={e.tournament.id}>{[e.tournament.name, e.tournament.dates?.start && fmtDateFull(e.tournament.dates.start)].filter(Boolean).join(', ')}</li>)}</ul>
         </Panel>
       )}
     </Page>

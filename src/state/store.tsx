@@ -10,7 +10,7 @@ import { StandingRow } from '../engine/types';
 import { parseProject } from '../engine/storage';
 import { ProjectFile } from '../engine/types';
 import { t, resolveLocale, setLocale } from '../i18n';
-export type Screen = 'home'|'wizard'|'overview'|'participants'|'rules'|'bracket'|'matches'|'standings'|'export'|'personalize'|'settings'|'import'|'schedule'|'codes'|'regulation'|'publish'|'display'|'sailing-wizard'|'sailing-overview'|'sailing-boats'|'sailing-races'|'sailing-standings'|'sailing-settings'|'tournament-type';
+export type Screen = 'home'|'wizard'|'overview'|'participants'|'rules'|'bracket'|'matches'|'standings'|'export'|'personalize'|'settings'|'import'|'schedule'|'codes'|'regulation'|'publish'|'display'|'sailing-wizard'|'sailing-overview'|'sailing-boats'|'sailing-races'|'sailing-standings'|'sailing-settings'|'sailing-schedule'|'sailing-office'|'sailing-protests'|'sailing-desk'|'season'|'tournament-type';
 /** Landing screen for a persisted project, based on the data model it uses. */
 export function overviewScreenForFormat(format: string): Screen {
   return isSailingFormat(format) ? 'sailing-overview' : 'overview';
@@ -142,10 +142,11 @@ export function Provider({ children }: { children: React.ReactNode }) {
    *     an older snapshot and leave the page quietly out of date.
    *
    * A failure is not reported here: the page keeps showing the last good results,
-   * and the next change tries again. An organizer who is offline sees nothing
+   * and a lost connection is tried again until it works. An organizer who is offline sees nothing
    * happen, which is the honest outcome.
    */
   const autoSent = useRef('');
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!settings.publishEnabled || !hasProject) return;
     // The revision is a result of sending, so it must not be a reason to send again.
@@ -166,10 +167,13 @@ export function Provider({ children }: { children: React.ReactNode }) {
         autoSent.current = key;
         setS(s => ({ ...s, publishRevision: outcome.revision, publishSentAt: nowIso() }));
         setDirty(true);
+      } else if (!outcome.ok && outcome.problem === 'network') {
+        // Out of range on the water: keep trying, so the page catches up by itself.
+        window.setTimeout(() => setRetry(n => n + 1), 15_000);
       }
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [hist.present, settings.publishEnabled, settings.publishVisibility, hasProject]);
+  }, [hist.present, settings.publishEnabled, settings.publishVisibility, hasProject, retry]);
   const update = useCallback((fn: (d: Domain) => Domain, msg?: string) => {
     setHist(h => { const n = structuredClone(fn(structuredClone(h.present))); n.tournament.updatedAt = nowIso(); if (msg) n.audit = log(n.audit, msg); return commit(h, n); });
     setDirty(true); setHas(true);

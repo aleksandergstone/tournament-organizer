@@ -1,4 +1,4 @@
-import { AuditEntry, Group, Match, Participant, Tournament, VenueResource, nowIso, uid, BoatClass, Boat, Crew, Flight, Race, SailingInstruction, NoticeOfRace, PublicDocument, SeriesStanding, SailingRegattaConfig, BoatHandicap, MatchRacePairing, TeamRaceMatch, TeamRacingTeam, GroupStageConfig, KnockoutConfig, GroupFinalsStanding } from './types';
+import { AuditEntry, Group, Match, Participant, Tournament, VenueResource, nowIso, uid, BoatClass, Boat, Crew, RegattaOps, Flight, Race, SailingInstruction, NoticeOfRace, PublicDocument, SeriesStanding, SailingRegattaConfig, BoatHandicap, MatchRacePairing, TeamRaceMatch, TeamRacingTeam, GroupStageConfig, KnockoutConfig, GroupFinalsStanding } from './types';
 // Optional `resources` (venue scheduling, added after v1.0) — old project files
 // simply omit it; every consumer uses `resourcesOf(domain)`.
 export interface Domain {
@@ -14,6 +14,7 @@ export interface Domain {
   crews?: Crew[];
   flights?: Flight[];
   races?: Race[];
+  regatta?: RegattaOps;
   sailingConfig?: SailingRegattaConfig;
   sailingInstructions?: SailingInstruction[];
   noticeOfRace?: NoticeOfRace[];
@@ -30,7 +31,7 @@ export interface Domain {
 }
 /** Everything a regatta adds to the project. One list, so no save path can forget a field. */
 const SAILING_KEYS = [
-  'boatClasses', 'boats', 'crews', 'flights', 'races', 'sailingConfig', 'sailingInstructions', 'noticeOfRace',
+  'boatClasses', 'boats', 'crews', 'flights', 'races', 'regatta', 'sailingConfig', 'sailingInstructions', 'noticeOfRace',
   'publicDocuments', 'seriesStandings', 'boatHandicaps', 'matchRacePairings', 'teamRaceMatches', 'teamRacingTeams',
   'groupStageConfigs', 'knockoutConfigs', 'groupFinalsStandings',
 ] as const satisfies readonly (keyof Domain)[];
