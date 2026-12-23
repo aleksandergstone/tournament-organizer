@@ -196,7 +196,7 @@ export const DISCIPLINES: readonly Discipline[] = [
     },
     soon: true,
     // Sailing-specific templates pointing to sailing presets.
-    templates: ['fleet-standard', 'fleet-olympic', 'match-racing-standard', 'team-racing-standard'],
+    templates: [],
   },
 ];
 

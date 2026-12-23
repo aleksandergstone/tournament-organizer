@@ -1,20 +1,27 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppSettings, AuditEntry, DEFAULT_SETTINGS, nowIso, uid, VenueResource, BoatClass, Boat, Flight, Race, SailingInstruction, NoticeOfRace, PublicDocument, SeriesStanding } from '../engine/types';
+import { AppSettings, AuditEntry, DEFAULT_SETTINGS, nowIso, uid} from '../engine/types';
 import { resolveTarget, sendSnapshot, snapshotFor, publishLogo } from '../engine/publisher';
-import { Domain } from '../engine/model';
-import { disk, log } from '../engine/storage';
+import { Domain, blankTournament, sailingPart } from '../engine/model';
+import { duelFormat, isSailingFormat } from '../engine/sailing-modes';
+import { disk, log, preferencesOf } from '../engine/storage';
 import { initHistory, commit, undo, redo, canUndo, canRedo, Snapshot } from '../engine/history';
 import { computeStandings } from '../engine/standings';
 import { StandingRow } from '../engine/types';
 import { parseProject } from '../engine/storage';
 import { ProjectFile } from '../engine/types';
 import { t, resolveLocale, setLocale } from '../i18n';
-export type Screen = 'home'|'wizard'|'overview'|'participants'|'rules'|'bracket'|'matches'|'standings'|'export'|'personalize'|'settings'|'import'|'schedule'|'codes'|'regulation'|'publish'|'sailing-wizard'|'sailing-overview'|'sailing-boats'|'sailing-races'|'sailing-standings'|'sailing-documents'|'sailing-settings'|'sailing-classes'|'sailing-crews'|'sailing-assignments'|'tournament-type';
-const SAILING_FORMATS = new Set(['fleet-racing', 'match-racing', 'team-racing']);
-
+export type Screen = 'home'|'wizard'|'overview'|'participants'|'rules'|'bracket'|'matches'|'standings'|'export'|'personalize'|'settings'|'import'|'schedule'|'codes'|'regulation'|'publish'|'display'|'sailing-wizard'|'sailing-overview'|'sailing-boats'|'sailing-races'|'sailing-standings'|'sailing-settings'|'tournament-type';
 /** Landing screen for a persisted project, based on the data model it uses. */
 export function overviewScreenForFormat(format: string): Screen {
-  return SAILING_FORMATS.has(format) ? 'sailing-overview' : 'overview';
+  return isSailingFormat(format) ? 'sailing-overview' : 'overview';
+}
+/**
+ * The settings for a project that has just been opened. How the app looks and
+ * behaves stays as the organizer set it; only the publishing state is the
+ * project's own, so one tournament can never be sent to another one's link.
+ */
+function settingsFor(current: AppSettings, file?: AppSettings): AppSettings {
+  return { ...DEFAULT_SETTINGS, ...file, ...preferencesOf(current) };
 }
 interface Ctx { domain: Domain; settings: AppSettings; screen: Screen; go(s: Screen): void;
   /** Steps back through the screens the organizer opened (Android's back button). */
@@ -36,51 +43,20 @@ export function fileOf(d: Domain, s: AppSettings): ProjectFile {
     version: 1, app: 'tournament-organizer',
     tournament: d.tournament, participants: d.participants, groups: d.groups,
     matches: d.matches, audit: d.audit, settings: s, resources: d.resources ?? [],
-    // Sailing-specific data
-    boatClasses: d.boatClasses,
-    boats: d.boats,
-    flights: d.flights,
-    races: d.races,
-    sailingInstructions: d.sailingInstructions,
-    noticeOfRace: d.noticeOfRace,
-    publicDocuments: d.publicDocuments,
-    seriesStandings: d.seriesStandings,
-    // Extended sailing data for new formats
-    boatHandicaps: d.boatHandicaps,
-    matchRacePairings: d.matchRacePairings,
-    teamRaceMatches: d.teamRaceMatches,
-    teamRacingTeams: d.teamRacingTeams,
-    groupStageConfigs: d.groupStageConfigs,
-    knockoutConfigs: d.knockoutConfigs,
-    groupFinalsStandings: d.groupFinalsStandings,
+    ...sailingPart(d),
   };
 }
 function fromFile(f: ProjectFile): Domain {
   return {
-    tournament: f.tournament, participants: f.participants, groups: f.groups,
+    // Match racing and the like used to have formats of their own; the ordinary draw runs them now.
+    tournament: { ...f.tournament, format: duelFormat(f.tournament.format) ?? f.tournament.format }, participants: f.participants, groups: f.groups,
     matches: f.matches, audit: f.audit, resources: f.resources ?? [],
-    // Sailing-specific data
-    boatClasses: f.boatClasses,
-    boats: f.boats,
-    flights: f.flights,
-    races: f.races,
-    sailingInstructions: f.sailingInstructions,
-    noticeOfRace: f.noticeOfRace,
-    publicDocuments: f.publicDocuments,
-    seriesStandings: f.seriesStandings,
-    // Extended sailing data for new formats
-    boatHandicaps: f.boatHandicaps,
-    matchRacePairings: f.matchRacePairings,
-    teamRaceMatches: f.teamRaceMatches,
-    teamRacingTeams: f.teamRacingTeams,
-    groupStageConfigs: f.groupStageConfigs,
-    knockoutConfigs: f.knockoutConfigs,
-    groupFinalsStandings: f.groupFinalsStandings,
+    ...sailingPart(f),
   };
 }
 export function Provider({ children }: { children: React.ReactNode }) {
-  const [hist, setHist] = useState<Snapshot<Domain>>(() => initHistory({ tournament: freshT(), participants: [], groups: [], matches: [], audit: [], resources: [] }));
-  const [settings, setS] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [hist, setHist] = useState<Snapshot<Domain>>(() => initHistory({ tournament: blankTournament(), participants: [], groups: [], matches: [], audit: [], resources: [] }));
+  const [settings, setS] = useState<AppSettings>(() => ({ ...DEFAULT_SETTINGS, ...disk.loadPrefs() }));
   const [screen, setScreen] = useState<Screen>('home');
   const [dirty, setDirty] = useState(false);
   const [lastSaved, setLast] = useState<string|null>(null);
@@ -140,6 +116,15 @@ export function Provider({ children }: { children: React.ReactNode }) {
     const t = window.setTimeout(() => persist(hr.current.present, sr.current), 800);
     return () => window.clearTimeout(t);
   }, [dirty, hasProject, hist.present, settings.autosave, persist]);
+  /** The last edits are less than a second old and not on disk yet: write them before leaving. */
+  const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
+  const flush = useCallback(() => {
+    if (dirtyRef.current && hr.current.present.tournament.name) persist(hr.current.present, sr.current);
+  }, [persist]);
+  useEffect(() => {
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, [flush]);
   /**
    * Automatic publishing.
    *
@@ -163,8 +148,11 @@ export function Provider({ children }: { children: React.ReactNode }) {
   const autoSent = useRef('');
   useEffect(() => {
     if (!settings.publishEnabled || !hasProject) return;
-    const key = `${hist.present.tournament.updatedAt}|${settings.publishVisibility ?? ''}|${settings.publishRevision ?? 0}`;
+    // The revision is a result of sending, so it must not be a reason to send again.
+    const key = `${hist.present.tournament.id}|${hist.present.tournament.updatedAt}|${settings.publishVisibility ?? ''}`;
     if (autoSent.current === key) return;
+    // The projector window shows the project; it never speaks for it.
+    if (window.location.hash === '#display') return;
     const timer = window.setTimeout(async () => {
       const now = sr.current;
       const domain = hr.current.present;
@@ -173,21 +161,22 @@ export function Provider({ children }: { children: React.ReactNode }) {
       const logo = await publishLogo(domain.tournament);
       const snapshot = snapshotFor(domain, now, target, logo);
       const outcome = await sendSnapshot(target, snapshot);
-      if (outcome.ok) {
+      // Another project may have been opened while this one was on its way.
+      if (outcome.ok && hr.current.present.tournament.id === domain.tournament.id) {
         autoSent.current = key;
         setS(s => ({ ...s, publishRevision: outcome.revision, publishSentAt: nowIso() }));
         setDirty(true);
       }
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [hist.present, settings.publishEnabled, settings.publishVisibility, settings.publishRevision, hasProject]);
+  }, [hist.present, settings.publishEnabled, settings.publishVisibility, hasProject]);
   const update = useCallback((fn: (d: Domain) => Domain, msg?: string) => {
     setHist(h => { const n = structuredClone(fn(structuredClone(h.present))); n.tournament.updatedAt = nowIso(); if (msg) n.audit = log(n.audit, msg); return commit(h, n); });
     setDirty(true); setHas(true);
   }, []);
   const ctx: Ctx = useMemo(() => ({
     domain: hist.present, settings, screen, go, back, update,
-    setSettings: (s) => { setS(s); setDirty(true); },
+    setSettings: (s) => { setS(s); disk.savePrefs(s); setDirty(true); },
     undo_: () => { setHist(h => undo(h)); setDirty(true); },
     redo_: () => { setHist(h => redo(h)); setDirty(true); },
     canUndo: canUndo(hist), canRedo: canRedo(hist),
@@ -200,6 +189,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
       setDirty(true); setHas(true); setSaveError(null);
     },
     newProject: (t, initial = {}, firstScreen = 'participants') => {
+      flush();
       setHist(initHistory({
         ...initial,
         tournament: t,
@@ -209,32 +199,30 @@ export function Provider({ children }: { children: React.ReactNode }) {
         audit: log(initial.audit ?? [], 'project.created', t.name),
         resources: initial.resources ?? [],
       }));
-      setDirty(true); setHas(true); jump(firstScreen);
+      setS(s => settingsFor(s)); setSaveError(null); setDirty(true); setHas(true); jump(firstScreen);
     },
-    openProject: (id) => { const f = disk.load(id); if (!f) return false;
+    openProject: (id) => { flush(); const f = disk.load(id); if (!f) return false;
       setHist(initHistory(fromFile(f)));
-      setS({ ...DEFAULT_SETTINGS, ...f.settings }); setDirty(false); setHas(true); setLast(f.tournament.updatedAt); jump(overviewScreenForFormat(f.tournament.format)); return true; },
-    closeProject: () => { setHist(initHistory({ tournament: freshT(), participants: [], groups: [], matches: [], audit: [], resources: [] })); setDirty(false); setHas(false); jump('home'); },
-    deleteProject: (id) => { try { disk.remove(id); } catch { /* deletion is best-effort; refresh shows reality */ } finally { setListTick(t => t + 1); } },
-    importJson: (j) => { const { file, warnings } = parseProject(j);
+      setS(s => settingsFor(s, f.settings)); setSaveError(null); setDirty(false); setHas(true); setLast(f.tournament.updatedAt); jump(overviewScreenForFormat(fromFile(f).tournament.format)); return true; },
+    closeProject: () => { flush(); setHist(initHistory({ tournament: blankTournament(), participants: [], groups: [], matches: [], audit: [], resources: [] })); setS(s => settingsFor(s)); setDirty(false); setHas(false); jump('home'); },
+    deleteProject: (id) => {
+      // Left open, a deleted project would come back with its next autosave.
+      if (hr.current.present.tournament.id === id) { setHist(initHistory({ tournament: blankTournament(), participants: [], groups: [], matches: [], audit: [], resources: [] })); setS(s => settingsFor(s)); setDirty(false); setHas(false); }
+      try { disk.remove(id); } catch { /* deletion is best-effort; refresh shows reality */ } finally { setListTick(t => t + 1); } },
+    importJson: (j) => { const { file, warnings } = parseProject(j); flush();
       setHist(initHistory(fromFile(file)));
-      setS({ ...DEFAULT_SETTINGS, ...file.settings }); setDirty(true); setHas(true); jump(overviewScreenForFormat(file.tournament.format)); return warnings; },
-    importFile: (text, path) => { const { file, warnings } = parseProject(text);
+      setS(s => settingsFor(s, file.settings)); setDirty(true); setHas(true); jump(overviewScreenForFormat(fromFile(file).tournament.format)); return warnings; },
+    importFile: (text, path) => { const { file, warnings } = parseProject(text); flush();
       const all = [...warnings];
       if (file.tournament.name === '' || file.tournament.name === '(untitled)') all.push(t('store.openedNoName', { path }));
       else all.push(t('store.openedPath', { path }));
       setHist(initHistory({ ...fromFile(file), audit: [...file.audit, { id: uid('a'), at: nowIso(), action: 'project.opened-file', detail: path }] }));
-      setS({ ...DEFAULT_SETTINGS, ...file.settings }); setDirty(true); setHas(true); jump(overviewScreenForFormat(file.tournament.format)); return all; },
+      setS(s => settingsFor(s, file.settings)); setDirty(true); setHas(true); jump(overviewScreenForFormat(fromFile(file).tournament.format)); return all; },
     hasProject,
     focusMatch,
     setFocusMatch,
-  }), [hist, settings, screen, update, persist, dirty, lastSaved, saveError, hasProject, listTick, focusMatch]);
+  }), [hist, settings, screen, update, persist, flush, dirty, lastSaved, saveError, hasProject, listTick, focusMatch]);
   return <C.Provider value={ctx}>{children}</C.Provider>;
 }
-function freshT(): Domain['tournament'] {
-  return { id: uid('t'), name: '', sport: 'Football', individualOrTeam: 'team', format: 'single-elimination', participantCountExpected: null, dates: { start: null, end: null }, location: '', visibility: 'private',
-  rules: { winPoints: 3, drawPoints: 1, lossPoints: 0, allowDraws: false, tiebreakOrder: ['points','wins','diff','scored','seed','name'], walkoverWinnerPoints: 3, overtimeAllowed: false, seeding: 'seeded', groupCount: 2, advancePerGroup: 2, homeAway: false, swissRounds: 5, byePoints: 3 },
-  createdAt: nowIso(), updatedAt: nowIso(), archived: false };
-}
 export function useApp(): Ctx { const v = useContext(C); if (!v) throw new Error('no provider'); return v; }
-export function pnameOf(m: Map<string,string>, id: string|null): string { if (!id) return 'TBD'; return m.get(id) ?? 'Unknown'; }
+export function pnameOf(m: Map<string,string>, id: string|null): string { if (!id) return t('common.tbd'); return m.get(id) ?? t('common.unknown'); }

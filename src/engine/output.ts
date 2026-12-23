@@ -11,13 +11,15 @@
 // The PDF/print renderer and the CSV writer both consume only this structure.
 import { Branding, brandingOf, documentTitle, fileBaseName, hasRegulation, type DateStyle, type TimeStyle } from './branding';
 import { describeFormat, hasPointTable, pickQualifiers } from './generate';
-import { buildBracketTree, knockoutPlaces } from './bracket-view';
+import { bracketParts, buildBracketTree, knockoutPlaces } from './bracket-view';
 import { renderBracketHtml } from './bracket-html';
-import { decidedWinner } from './pairings';
+import { isDormantReset } from './double';
 import { computeStandings } from './standings';
-import { Group, Match, Participant, StandingRow, Tournament, VenueResource } from './types';
-import { disciplineOf, venueLabel } from './discipline';
-import { t, getLocale, INTL_LOCALES, type Dict } from '../i18n';
+import { Group, Match, MatchStatus, Participant, StandingRow, Tournament, VenueResource } from './types';
+import { disciplineOf, participantLabel, venueLabel } from './discipline';
+import type { Domain } from './model';
+import { boatLabel, raceName, regattaResults, tableCells } from './regatta';
+import { t, getLocale, INTL_LOCALES, type Dict, num } from '../i18n';
 
 export type ReportKind = 'standings' | 'matches' | 'schedule' | 'bracket' | 'groups' | 'regulation';
 
@@ -32,6 +34,8 @@ export const REPORT_KINDS: { kind: ReportKind; label: keyof Dict; hint: keyof Di
 ];
 
 export interface ReportInput {
+  /** A fleet regatta: its documents are built from boats and races instead of matches. */
+  regatta?: Domain;
   tournament: Tournament;
   participants: Participant[];
   groups: Group[];
@@ -44,6 +48,8 @@ export interface ReportInput {
 
 export interface Column { key: string; label: string; align?: 'left' | 'center' | 'right'; }
 export type Cell = string | number;
+/** Cells stay numbers in the report and take the language's decimal mark when printed. */
+export const cellString = (v: Cell): string => (typeof v === 'number' ? num(v) : v);
 
 export interface RoundRow { no: string; home: string; score: string; away: string; status: string; }
 export interface RoundView { name: string; label: string; rows: RoundRow[]; note?: string; }
@@ -87,6 +93,12 @@ export interface ReportMeta {
   accent1: string;
   accent2: string;
   background: string;
+  ink: string;
+  muted: string;
+  line: string;
+  surface: string;
+  /** What this document is called: "Table", "Race results"… */
+  kindLabel: string;
   logoDataUrl: string;
   logoPlacement: 'top-left' | 'top-right' | 'center' | 'none';
   sponsorDataUrl: string;
@@ -173,8 +185,10 @@ interface Ctx {
   names: Map<string, string>;
   participants: Map<string, Participant>;
   resources: Map<string, VenueResource>;
-  /** Match order used everywhere: round, then scheduled slot, then id. */
+  /** Match order used everywhere: round, then scheduled slot, then the draw. */
   ordered: Match[];
+  /** The matches as drawn: a bracket is laid out by position, not by time. */
+  drawn: Match[];
   noOf: Map<string, string>;
 }
 
@@ -191,15 +205,15 @@ function buildContext(input: ReportInput): Ctx {
   const b = brandingOf(input.branding ? { name: tour.name, branding: input.branding } : tour);
   const ordered = [...input.matches].sort((x, y) =>
     x.round - y.round ||
-    (x.scheduledAt ?? '').localeCompare(y.scheduledAt ?? '') ||
-    (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+    // Equal times keep the order of the draw, as on the screen.
+    (x.scheduledAt ?? '').localeCompare(y.scheduledAt ?? ''));
   return {
     t: tour, b,
     groups: input.groups,
     names: new Map(input.participants.map(p => [p.id, p.name])),
     participants: new Map(input.participants.map(p => [p.id, p])),
     resources: new Map((input.resources ?? []).map(r => [r.id, r])),
-    ordered,
+    ordered, drawn: input.matches,
     // Byes are skipped, so the printed numbers are consecutive: match 3 really
     // is the third match a referee has to supervise.
     noOf: new Map(ordered.filter(isPlayable).map((m, i) => [m.id, String(i + 1)])),
@@ -215,7 +229,7 @@ function courtOf(c: Ctx, m: Match): string {
 
 function scoreOf(m: Match): string {
   const r = m.result;
-  if (r.status === 'bye') return 'Bye';
+  if (r.status === 'bye') return t('status.bye');
   if (r.status === 'walkover') return 'W/O';
   if (r.homeScore === null || r.awayScore === null) return '\u2013';
   return `${r.homeScore}\u2013${r.awayScore}`;
@@ -227,6 +241,8 @@ function statusOf(c: Ctx, m: Match): string {
     const w = r.walkoverWinnerId ?? r.winnerId;
     return w ? `${matchStatusLabel('walkover')} \u2014 ${nameOf(c, w)}` : matchStatusLabel('walkover');
   }
+  // A level cup match says who went through; the score alone cannot.
+  if (r.winnerId && r.homeScore !== null && r.homeScore === r.awayScore) return t('doc.wentThrough', { name: nameOf(c, r.winnerId) });
   return matchStatusLabel(r.status);
 }
 
@@ -308,7 +324,7 @@ function qualifiersSection(c: Ctx, tables: Map<string, StandingRow[]>): Section 
     ],
     rows: picks.map(p => [
       groupName.get(p.fromGroupId) ?? '\u2014', p.groupRank,
-      c.names.get(p.participantId) ?? 'Unknown', p.points, fmtSigned(p.diff),
+      nameOf(c, p.participantId), p.points, fmtSigned(p.diff),
     ]),
   };
 }
@@ -320,11 +336,11 @@ function groupSections(c: Ctx): Section[] {
     const rows = groupRowsOf(c, g);
     tables.set(g.id, rows);
     out.push({
-      ...standingsSection(c, `group-${g.id}-table`, `${g.name} \u2014 standings`, '', rows),
+      ...standingsSection(c, `group-${g.id}-table`, `${g.name} \u2014 ${t('doc.standingsTitle')}`, '', rows),
       // Every group starts on its own page: an organiser flips pages, not rows.
       pageBreakBefore: i > 0,
     });
-    out.push(matchListSection(c, { id: `group-${g.id}-matches`, title: `${g.name} \u2014 matches`, matches: c.ordered.filter(m => m.groupId === g.id) }));
+    out.push(matchListSection(c, { id: `group-${g.id}-matches`, title: `${g.name} \u2014 ${t('doc.matchList')}`, matches: c.ordered.filter(m => m.groupId === g.id) }));
   });
   out.push(qualifiersSection(c, tables));
   return out;
@@ -403,7 +419,7 @@ function scheduleSections(c: Ctx): Section[] {
     columns,
     rows: rows.filter(m => sameDay(m.scheduledAt!, day)).sort(byTime).map(m => [
       fmtTime(m.scheduledAt, c.b.timeFormat), courtOf(c, m), c.noOf.get(m.id) ?? '',
-      m.roundName || `Round ${m.round}`, nameOf(c, m.homeId), scoreOf(m), nameOf(c, m.awayId), statusOf(c, m),
+      m.roundName || t('round.n', { n: m.round }), nameOf(c, m.homeId), scoreOf(m), nameOf(c, m.awayId), statusOf(c, m),
     ]),
     pageBreakBefore: i > 0,
   }));
@@ -411,161 +427,49 @@ function scheduleSections(c: Ctx): Section[] {
 
 // ---- Bracket --------------------------------------------------------------
 
-/** Knockout matches: everything outside the groups when a group stage exists. */
-function knockoutMatches(c: Ctx): Match[] {
-  const ko = c.groups.length > 0 ? c.ordered.filter(m => !m.groupId) : c.ordered;
-  return ko.filter(isPlayable);
-}
-
-function bracketRounds(c: Ctx, matches: Match[]): RoundView[] {
-  const byRound = new Map<number, Match[]>();
-  for (const m of matches) {
-    const list = byRound.get(m.round);
-    if (list) list.push(m); else byRound.set(m.round, [m]);
-  }
-  return [...byRound.entries()].sort((a, b) => a[0] - b[0]).map(([round, ms]) => ({
-    name: ms[0]?.roundName || t('round.n', { n: round }),
-    label: t('round.n', { n: round }),
-    rows: ms.map(m => ({
-      no: c.noOf.get(m.id) ?? '', home: nameOf(c, m.homeId), score: scoreOf(m),
-      away: nameOf(c, m.awayId), status: statusOf(c, m),
-    })),
-  }));
-}
-
-  // ---- Knockout -------------------------------------------------------------
-
 function bracketSections(c: Ctx): Section[] {
-  const matches = knockoutMatches(c);
+  const matches = c.drawn.filter(m => !m.groupId && !isDormantReset(m));
   if (!matches.length) return [];
-  const fmt = c.t.format;
-  const branding = c.b;
+  const sections = bracketParts(matches).flatMap((p, i) =>
+    bracketTreeSections(c, p.matches, i === 0 && c.b.titleBracket ? c.b.titleBracket : t(p.key === 'koTree' ? 'doc.knockout' : `bracket.${p.key}`),
+      p.key === 'koTree' ? 'bracket' : `bracket-${p.key}`, i === 0));
 
-  const sections: Section[] = [];
-
-  // Bracket section â€” drawn identically to the "Drabinka" tab (same HTML, same geometry).
-  sections.push({
-    id: 'bracket', title: branding.titleBracket || t('doc.knockout'),
-    sub: t('doc.knockoutSub'),
-    pageBreakBefore: true,
-  });
-
-  if (fmt === 'double-elimination') {
-    const ending = (c.t.rules as any).doubleElimEnding ?? 'single';
-
-    // Winners bracket â€” own tree, own page.
-    const wb = matches.filter(m => m.bracket?.kind === 'winners');
-    if (wb.length) {
-      sections.push(...bracketTreeSections(c, wb, branding.titleBracket || t('bracket.winners'), t('bracket.winners')));
-    }
-    // Losers bracket â€” own tree, own page.
-    const lb = matches.filter(m => m.bracket?.kind === 'losers');
-    if (lb.length) {
-      sections.push(...bracketTreeSections(c, lb, t('bracket.losers'), t('bracket.losers')));
-    }
-    // Grand final â€” own tree, own page.
-    const gf = matches.filter(m => m.bracket?.kind === 'final');
-    if (gf.length) {
-      sections.push(...bracketTreeSections(c, gf, t('bracket.grandFinal'), t('doc.championLabel'), ending === 'double', ending === 'thirdPlace'));
-    }
-  } else {
-    // Single elimination or groups-knockout: add the drawn SVG to the main
-    // bracket section (for PDF). The round table above already covers CSV.
-    const tree = buildBracketTree(matches, id => nameOf(c, id), {
-      emptyLabel: '\u2014', byeLabel: matchStatusLabel('bye'), roundName: n => t('round.n', { n }),
-    });
-    const drawable = matches.length > 1;
-    if (drawable) {
-      const bracketSection = sections.find(s => s.id === 'bracket')!;
-      bracketSection.bracket = renderBracketHtml({
-        nodes: tree.nodes, links: tree.links, rounds: tree.rounds,
-        width: tree.width, height: tree.height,
-        championMatchId: null,
-        championLabel: t('doc.championLabel'),
-        pn: id => id ? c.names.get(id) ?? '\u2014' : '\u2014',
-        branding: c.b,
-      });
-      bracketSection.note = t('doc.spiderNote');
-    }
-  }
-
-  // Champion result table.
-  const last = matches[matches.length - 1];
-  const champ = last ? decidedWinner(last) : null;
-  if (champ) {
+  const places = knockoutPlaces(matches, id => nameOf(c, id));
+  if (places.length > 0) {
     sections.push({
       id: 'champion', title: t('doc.result'),
-      columns: [{ key: 'label', label: '' }, { key: 'name', label: '' }],
-      rows: [
-        [t('doc.champion'), nameOf(c, champ)],
-        [t('doc.decidedIn'), last.roundName || t('round.n', { n: last.round })],
-      ],
+      columns: [{ key: 'place', label: t('common.place') }, { key: 'name', label: participantLabel(c.t) }],
+      rows: places.slice(0, 4).map(p => [p.place, p.name]),
     });
   }
   return sections;
 }
 
-/**
- * Builds one or more bracket-drawing sections for a set of matches.
- * Splits into multiple pages when the bracket has too many rounds to fit
- * on a single sheet. Each segment gets its own tree so the drawing stays
- * readable instead of being squeezed.
- */
-function bracketTreeSections(c: Ctx, matches: Match[], title: string, championLabel: string, includeReset = false, includeThird = false): Section[] {
-  const tree = buildBracketTree(matches, id => nameOf(c, id), {
-    emptyLabel: '\u2014', byeLabel: matchStatusLabel('bye'), roundName: n => t('round.n', { n }),
-  });
-
-  const sections: Section[] = [];
-  const maxRoundsPerPage = 4;
-
-  // When the bracket fits on one page, render it as a single SVG section.
-  if (tree.rounds.length <= maxRoundsPerPage) {
-    sections.push({
-      id: `bracket-${title.toLowerCase().replace(/\s+/g, '-')}`, title, sub: t('doc.knockoutSub'),
-      pageBreakBefore: true,
-      bracket: renderBracketHtml({
-        nodes: tree.nodes, links: tree.links, rounds: tree.rounds,
-        width: tree.width, height: tree.height,
-        championMatchId: null,
-        championLabel,
-        pn: id => id ? c.names.get(id) ?? '\u2014' : '\u2014',
-        branding: c.b,
-      }),
-      note: t('doc.spiderNote'),
-    });
-    return sections;
-  }
-
-  // Otherwise split into segments of maxRoundsPerPage rounds each.
-  for (let i = 0; i < tree.rounds.length; i += maxRoundsPerPage) {
-    const segRounds = tree.rounds.slice(i, i + maxRoundsPerPage);
-    const segRoundNumbers = new Set(segRounds.map(r => r.round));
-    const segMatches = matches.filter(m => segRoundNumbers.has(m.round));
-    const segTree = buildBracketTree(segMatches, id => nameOf(c, id), {
+/** One drawing, cut into sheets of four rounds so that it stays readable on paper. */
+function bracketTreeSections(c: Ctx, matches: Match[], title: string, id: string, first: boolean): Section[] {
+  const rounds = [...new Set(matches.map(m => m.round))].sort((a, b) => a - b);
+  const sheets = Array.from({ length: Math.ceil(rounds.length / 4) }, (_, i) => rounds.slice(i * 4, i * 4 + 4));
+  return sheets.map((sheet, i) => {
+    const tree = buildBracketTree(matches.filter(m => sheet.includes(m.round)), x => nameOf(c, x), {
       emptyLabel: '\u2014', byeLabel: matchStatusLabel('bye'), roundName: n => t('round.n', { n }),
     });
-    sections.push({
-      id: `bracket-${title.toLowerCase().replace(/\s+/g, '-')}-${i}`, title: i === 0 ? title : `${title} (cont.)`,
-      sub: i === 0 ? t('doc.knockoutSub') : '',
-      pageBreakBefore: i === 0,
-      bracket: renderBracketHtml({
-        nodes: segTree.nodes, links: segTree.links, rounds: segTree.rounds,
-        width: segTree.width, height: segTree.height,
-        championMatchId: null,
-        championLabel: i === 0 ? championLabel : '',
-        pn: id => id ? c.names.get(id) ?? '\u2014' : '\u2014',
-        branding: c.b,
-      }),
-      note: i === 0 ? t('doc.spiderNote') : '',
-    });
-  }
-  return sections;
+    return {
+      id: i === 0 ? id : `${id}-${i + 1}`, title: i === 0 ? title : `${title} (${i + 1})`,
+      sub: first && i === 0 ? t('doc.knockoutSub') : undefined, pageBreakBefore: true,
+      bracket: renderBracketHtml({ ...tree, statusLabel: s => matchStatusLabel(s as MatchStatus), branding: c.b }),
+      note: first && i === 0 ? t('doc.spiderNote') : undefined,
+    };
+  });
 }
 
 // ---- Report ---------------------------------------------------------------
 
-function buildMeta(c: Ctx, generatedAt?: string): ReportMeta {
+/** A regatta has its own documents under the same kinds. */
+export const REGATTA_DOCS: Partial<Record<ReportKind, [keyof Dict, keyof Dict]>> = {
+  standings: ['sail.seriesTable', 'sail.docStandingsHint'], matches: ['sail.docResults', 'sail.docResultsHint'], groups: ['sail.docStart', 'sail.docStartHint'],
+};
+
+function buildMeta(c: Ctx, kind: ReportKind, regatta: boolean, generatedAt?: string): ReportMeta {
   const tour = c.t, b = c.b;
   const bits: string[] = [];
   if (b.showVenueDate) {
@@ -589,7 +493,9 @@ function buildMeta(c: Ctx, generatedAt?: string): ReportMeta {
       ? t('doc.generated', { date: fmtDateFull(generatedAt, b.dateFormat), time: fmtTime(generatedAt, b.timeFormat) })
       : '',
 
-    footer: b.footerNote, notes: b.notes, accent1: b.accent1, accent2: b.accent2, background: b.background,
+    footer: b.footerNote, notes: b.notes, accent1: b.accent1, accent2: b.accent2,
+    background: b.background, ink: b.ink, muted: b.muted, line: b.line, surface: b.surface,
+    kindLabel: t((regatta && REGATTA_DOCS[kind]?.[0]) || REPORT_KINDS.find(k => k.kind === kind)!.label),
     logoDataUrl: b.logoDataUrl, logoPlacement: b.logoPlacement, sponsorDataUrl: b.sponsorDataUrl,
     dateFormat: b.dateFormat, timeFormat: b.timeFormat,
   };
@@ -614,8 +520,8 @@ function regulationSection(c: Ctx): Section | null {
  * survived. Such events print the final result instead of a ranking.
  */
 function finalResultSection(c: Ctx): Section | null {
-  if (hasPointTable(c.t.format)) return null;
-  const places = knockoutPlaces(knockoutMatches(c), id => nameOf(c, id));
+  if (hasPointTable(c.t.format) && c.t.format !== 'groups-knockout') return null;
+  const places = knockoutPlaces(c.drawn.filter(m => !m.groupId && !isDormantReset(m)), id => nameOf(c, id));
   if (!places.length) return null;
   return {
     id: 'final', title: t('doc.finalTitle'), sub: t('doc.finalSub'),
@@ -635,20 +541,66 @@ function buildSections(c: Ctx, kind: ReportKind): Section[] {
     // A group event has no meaningful overall table \u2014 the groups *are* the table.
     case 'standings':
     case 'groups': {
-      const base = c.groups.length > 0 ? groupSections(c) : final ? [final] : [overallStandings(c)];
+      const base = c.groups.length > 0 ? [...(final ? [final] : []), ...groupSections(c)] : final ? [final] : [overallStandings(c)];
       return [...base, ...inlineReg];
     }
     case 'matches': return [matchListSection(c)];
     case 'schedule': return scheduleSections(c);
-    case 'bracket': return bracketSections(c);
+    case 'bracket': return [...bracketSections(c), ...inlineReg];
     case 'regulation': return reg ? [reg] : [];
   }
+}
+
+export function regattaSections(d: Domain, kind: ReportKind): Section[] {
+  const boats = new Map((d.boats ?? []).map(b => [b.id, b]));
+  const races = d.races ?? [];
+  const left = (label: string) => ({ key: label, label });
+  const right = (label: string) => ({ key: label, label, align: 'right' as const });
+  if (kind === 'standings') {
+    const results = regattaResults(d);
+    return results.flatMap(r => {
+      const name = (title: string) => [results.length > 1 ? r.cls.name : '', title].filter(Boolean).join(', ');
+      const places: Section[] = r.places && r.tables.length > 1 ? [{
+        id: `${r.cls.id}-places`, title: name(t('st.finalTitle')), columns: [left(t('common.place')), left(t('sail.boat')), left(t('sail.club'))],
+        rows: r.places.map(p => [p.place, boatLabel(boats.get(p.boatId)), boats.get(p.boatId)?.club ?? '']),
+      }] : [];
+      return [...places, ...r.tables.filter(x => x.columns.length > 0).map(x => {
+        const { columns, rows, firstScore } = tableCells(d, x);
+        return { id: x.key, title: name(x.title) || t('sail.seriesTable'), columns: columns.map((c, i) => (i >= firstScore ? right(c) : left(c))), rows, note: t('sail.legend') };
+      })];
+    });
+  }
+  if (kind === 'matches') {
+    return races.filter(r => r.status === 'finished').map(r => {
+      const codes = r.results.some(x => x.status !== 'FINISHED');
+      return {
+        id: r.id, title: raceName(d, r), columns: [left(t('common.place')), left(t('sail.boat')), ...(codes ? [left(t('sail.code'))] : [])],
+        rows: [...r.results].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity))
+          .map(x => [x.position ?? '–', boatLabel(boats.get(x.boatId)), ...(codes ? [x.status === 'FINISHED' ? '' : t(`sail.code.${x.status}` as keyof Dict)] : [])]),
+      };
+    });
+  }
+  // Start lists: the entries of each class, then who sails in which group.
+  const entries = (d.boatClasses ?? []).map(c => ({
+    id: c.id, title: c.name, columns: [left(t('sail.sailNumber')), left(t('sail.helm')), left(t('sail.club'))],
+    rows: (d.boats ?? []).filter(b => b.classId === c.id && b.active).map(b => [b.sailNumber, b.name, b.club ?? '']),
+  })).filter(s => s.rows.length > 0);
+  const split = races.filter(r => (r.flightId || r.medalRace) && r.status !== 'cancelled');
+  return split.length === 0 ? entries : [...entries, {
+    id: 'groups', title: t('sail.rulesGroups'), columns: [left(t('sail.race', { n: '' }).trim()), left(t('sail.boats'))],
+    rows: split.map(r => [raceName(d, r), r.results.map(x => boatLabel(boats.get(x.boatId))).join(', ')]),
+  }];
 }
 
 /** Builds one printable document. Deterministic for a given input + timestamp. */
 export function buildReport(input: ReportInput, kind: ReportKind): Report {
   const c = buildContext(input);
-  return { kind, meta: buildMeta(c, input.generatedAt), sections: buildSections(c, kind) };
+  if (input.regatta && kind !== 'regulation') {
+    const reg = regulationSection(c);
+    const sections = regattaSections(input.regatta, kind);
+    return { kind, meta: buildMeta(c, kind, true, input.generatedAt), sections: kind === 'standings' && reg && c.b.regulation.includeInDocs ? [...sections, reg] : sections };
+  }
+  return { kind, meta: buildMeta(c, kind, !!input.regatta, input.generatedAt), sections: buildSections(c, kind) };
 }
 
 /** Every row of a report, flattened \u2014 the basis for CSV export. */
@@ -657,7 +609,7 @@ export function reportRows(report: Report): { title: string; cells: string[] }[]
   for (const s of report.sections) {
     if (s.columns && s.rows) {
       out.push({ title: s.title, cells: s.columns.map(c2 => c2.label) });
-      for (const r of s.rows) out.push({ title: s.title, cells: r.map(v => String(v)) });
+      for (const r of s.rows) out.push({ title: s.title, cells: r.map(cellString) });
     } else if (s.rounds) {
       for (const rd of s.rounds) {
         out.push({ title: rd.name, cells: [t('doc.no'), t('common.home'), t('common.score'), t('common.away'), t('common.status')] });
@@ -671,7 +623,13 @@ export function reportRows(report: Report): { title: string; cells: string[] }[]
 /** Excel-safe CSV of the report (BOM + CRLF so accents survive in Excel). */
 export function reportToCsv(report: Report): string {
   const esc = (v: string) => /[";\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-  const lines = reportRows(report).map(r => r.cells.map(esc).join(';'));
+  const rows = reportRows(report);
+  const several = new Set(rows.map(r => r.title)).size > 1;
+  // One table under another says nothing without its name (which race, which group).
+  const lines = rows.flatMap((r, i) => [
+    ...(several && r.title !== rows[i - 1]?.title ? [...(i ? [''] : []), esc(r.title)] : []),
+    r.cells.map(esc).join(';'),
+  ]);
   return lines.length ? '\uFEFF' + lines.join('\r\n') + '\r\n' : '';
 }
 

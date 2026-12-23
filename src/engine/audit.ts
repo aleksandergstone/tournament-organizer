@@ -13,6 +13,7 @@ const ACTIONS: Record<string, keyof Dict> = {
   'project.created': 'audit.projectCreated',
   'project.opened-file': 'audit.projectOpened',
   'participant.add': 'audit.participantAdd',
+  'participants.bulk': 'audit.participantBulk',
   'participant.bulk': 'audit.participantBulk',
   'participant.edit': 'audit.participantEdit',
   'participant.remove': 'audit.participantRemove',
@@ -22,7 +23,23 @@ const ACTIONS: Record<string, keyof Dict> = {
   'result.edit': 'audit.resultEdit',
   'result.score-draft': 'audit.resultDraft',
   'knockout.seeded': 'audit.knockoutSeeded',
+  'knockout.seed': 'audit.knockoutSeeded',
+  'resource.add': 'audit.placeAdd',
+  'resource.remove': 'audit.placeRemove',
   'tournament.finished': 'audit.finished',
+  'tournament.reopened': 'audit.reopened',
+  'publicInfo.updated': 'audit.publicInfo',
+  'event.updated': 'audit.event',
+  'boat.add': 'audit.boatAdd',
+  'boat.bulk': 'audit.boatBulk',
+  'boat.edit': 'audit.boatEdit',
+  'boat.remove': 'audit.boatRemove',
+  'class.edit': 'audit.classEdit',
+  'race.result': 'audit.raceResult',
+  'race.clear': 'audit.raceClear',
+  'race.add': 'audit.raceAdd',
+  'race.cancel': 'audit.raceCancel',
+  'race.restore': 'audit.raceRestore',
   'lan.sync': 'audit.sync',
   'branding.updated': 'audit.branding',
 };
@@ -35,7 +52,7 @@ export interface AuditLine {
 }
 
 /**
- * `participant.add Anna` → { label: "Participant added", detail: "Anna" }.
+ * `participant.add Anna` → { label: "Participant added: Anna", detail: "" }.
  * The action is split at the first space: the token is the machine key, the rest
  * is data, never prose.
  */
@@ -43,15 +60,17 @@ export function describeAudit(action: string, detail?: string): AuditLine {
   const space = action.indexOf(' ');
   const token = space > 0 ? action.slice(0, space) : action;
   const arg = space > 0 ? action.slice(space + 1).trim() : '';
+  // What follows a schedule action is a match id, which says nothing to a reader.
+  if (token.startsWith('schedule.')) return { label: t('sch.updated'), detail: '' };
   const key = ACTIONS[token];
   if (!key) return { label: action || detail || '', detail: detail ?? '' };
   // A leading number in the argument is a count, not a name.
   const looksLikeCount = /^\d+$/.test(arg);
   const named: Record<string, string> = looksLikeCount ? { n: arg } : { arg: arg || detail || '' };
-  return {
-    label: t(key, named),
-    detail: looksLikeCount || !arg ? (detail ?? '') : arg,
-  };
+  const label = t(key, named);
+  const more = arg && !looksLikeCount ? arg : detail ?? '';
+  // Said once: most sentences already carry the name.
+  return { label, detail: label.includes(more) ? '' : more };
 }
 
 /** The action keys this module can explain — checked by the tests. */

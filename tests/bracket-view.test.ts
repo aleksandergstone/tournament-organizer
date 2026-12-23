@@ -133,7 +133,8 @@ describe('places of a knockout', () => {
   it('names the winner, the runner-up and the third team', () => {
     const { names, matches } = ko(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
     const places = knockoutPlaces(playAll(matches), nameOf(names));
-    expect(places.map(p => p.place)).toEqual([1, 2, 3]);
+    // No third-place match and nobody plays for 5th: those places are shared.
+    expect(places.map(p => p.place)).toEqual([1, 2, 3, 3, 5, 5, 5, 5]);
     expect(places.map(p => p.name).every(Boolean)).toBe(true);
   });
 });
@@ -148,7 +149,7 @@ describe('documents of a knockout', () => {
     const s = report.sections[0];
     expect(s.id).toBe('final');
     expect(s.title).toBe(en['doc.finalTitle']);
-    expect(s.rows).toHaveLength(3);                  // 1st, 2nd, 3rd
+    expect(s.rows).toHaveLength(4); // 1st, 2nd, shared 3rd
     expect(s.columns?.map(c => c.label)).toEqual([en['doc.place'], en['st.colWho']]);
   });
 
@@ -191,13 +192,13 @@ describe('documents of a knockout', () => {
     }, 'bracket');
     // Bracket HTML is present for wb, lb, gf sections.
     // Winners bracket has its own bracket drawing.
-    const wb = report.sections.find(x => x.id === 'bracket-winners-bracket');
+    const wb = report.sections.find(x => x.id === 'bracket-winners');
     expect(wb?.bracket).toBeTruthy();
     // Losers bracket has its own bracket drawing.
-    const lb = report.sections.find(x => x.id === 'bracket-losers-bracket');
+    const lb = report.sections.find(x => x.id === 'bracket-losers');
     expect(lb?.bracket).toBeTruthy();
     // Grand final has its own bracket drawing.
-    const gf = report.sections.find(x => x.id === 'bracket-grand-final');
+    const gf = report.sections.find(x => x.id === 'bracket-grandFinal');
     expect(gf?.bracket).toBeTruthy();
   });
 });

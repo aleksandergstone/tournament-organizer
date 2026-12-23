@@ -7,10 +7,11 @@
 // and on paper.
 //
 import { Match } from './types';
+import { GF_RESET_ROUND, GF_ROUND, THIRD_PLACE_ROUND, isDormantReset } from './double';
 
 // These constants MUST match the ones used by BracketCanvas.tsx (UI rendering).
 export const NODE_W = 160;
-export const NODE_H = 90;
+export const NODE_H = 72;
 export const COL_GAP = 60;
 export const ROW_GAP = 14;
 export const HEAD_H = 26;
@@ -46,6 +47,24 @@ export interface BracketTree {
   width: number;
   height: number;
   champion: { matchId: string; name: string } | null;
+}
+
+export type BracketPart = 'winners' | 'losers' | 'grandFinal' | 'thirdPlace' | 'koTree';
+
+/** One knockout as the separate drawings it is read as. Double elimination has up to four. */
+export function bracketParts(matches: Match[]): { key: BracketPart; matches: Match[] }[] {
+  const ko = matches.filter(m => !m.groupId && !isDormantReset(m));
+  const kind = (k: string) => ko.filter(m => m.bracket?.kind === k);
+  const losers = kind('losers');
+  const all: { key: BracketPart; matches: Match[] }[] = losers.length === 0 && kind('final').length === 0
+    ? [{ key: 'koTree', matches: ko }]
+    : [
+      { key: 'winners', matches: kind('winners') },
+      { key: 'losers', matches: losers },
+      { key: 'grandFinal', matches: kind('final').filter(m => m.round === GF_ROUND || m.round === GF_RESET_ROUND) },
+      { key: 'thirdPlace', matches: kind('final').filter(m => m.round === THIRD_PLACE_ROUND) },
+    ];
+  return all.filter(p => p.matches.length > 0);
 }
 
 const FINISHED = new Set(['played', 'draw', 'walkover', 'overtime']);
@@ -114,44 +133,26 @@ export function buildBracketTree(
   // prevCol holds the previous round's placed nodes in slot order.
   let prevCol = firstCol;
 
-  // Later columns: each match i sits between visual slots (2*i, 2*i+1) of the
-  // previous round — regardless of which feeders the match data references.
-  for (let r = 1; r < roundNumbers.length; r++) {
-    const round = roundNumbers[r];
-    const col = (byRound.get(round) ?? []).map(m => byId.get(m.id)!);
-    for (let i = 0; i < col.length; i++) {
-      const n = col[i];
-      const f0 = prevCol[2 * i];
-      const f1 = prevCol[2 * i + 1];
-      if (f0 && f1) {
-        n.y = (f0.y + f1.y) / 2 - NODE_H / 2;
-      } else if (f0) {
-        n.y = f0.y;
-      } else if (f1) {
-        n.y = f1.y;
-      } else {
-        n.y = top;
-      }
-      n.x = PAD + n.col * (NODE_W + COL_GAP);
-    }
-    prevCol = col;
-  }
-
-  // Connector links: one pair per match — from visual slots (2*i, 2*i+1)
-  // of the previous round into match i of this round.
+  // Later columns: a match sits level with the matches its players come from. In a
+  // losers' bracket half of them arrive from the winners' side, so a round may
+  // follow one of the same size: the links are read from the match, and position
+  // decides only for files that never stored them.
   const links: BracketLink[] = [];
   for (let r = 1; r < roundNumbers.length; r++) {
-    const prevRound = roundNumbers[r - 1];
-    const round = roundNumbers[r];
-    const prevMatches = byRound.get(prevRound) ?? [];
-    const curMatches = byRound.get(round) ?? [];
-    for (let i = 0; i < curMatches.length; i++) {
-      const f0 = prevMatches[2 * i];
-      const f1 = prevMatches[2 * i + 1];
-      const target = curMatches[i];
-      if (f0) links.push({ from: f0.id, to: target.id, slot: 0 });
-      if (f1) links.push({ from: f1.id, to: target.id, slot: 1 });
-    }
+    const col = (byRound.get(roundNumbers[r]) ?? []).map(m => byId.get(m.id)!);
+    let free = top;
+    col.forEach((n, i) => {
+      const stored = n.feeders.map(id => (id ? byId.get(id) : undefined));
+      const slots = stored.some(Boolean) ? stored
+        : col.length === prevCol.length ? [prevCol[i]] : [prevCol[2 * i], prevCol[2 * i + 1]];
+      const from = slots.filter((x): x is PlacedNode => !!x);
+      slots.forEach((x, slot) => { if (x) links.push({ from: x.id, to: n.id, slot: slot as 0 | 1 }); });
+      const y = from.length ? from.reduce((sum, x) => sum + x.y, 0) / from.length : top;
+      n.y = Math.max(y, free);
+      free = n.y + step;
+      n.x = PAD + n.col * (NODE_W + COL_GAP);
+    });
+    prevCol = col;
   }
 
   const lastRound = roundNumbers[roundNumbers.length - 1];
@@ -251,25 +252,50 @@ export function bracketSvg(o: BracketSvgOptions): string {
   return parts.join('');
 }
 
-/** Places of a decided knockout final: first, second and — when the bracket
- *  allows it to be derived — third. */
+export interface KnockoutPlace { place: number; name: string; id: string; }
+
+/**
+ * The final order of a decided bracket, best first; empty until the last match
+ * is settled. Everyone knocked out in the same round shares a place, because
+ * nothing was played to separate them.
+ */
 export function knockoutPlaces(
   matches: Match[],
   nameOf: (id: string | null | undefined) => string,
-): { place: number; name: string }[] {
-  const byId = new Map(matches.map(m => [m.id, m]));
-  const last = [...matches].sort((a, b) => b.round - a.round)
-    .find(m => FINISHED.has(m.result.status) && m.result.winnerId);
-  if (!last) return [];
-  const loser = last.result.winnerId === last.homeId ? last.awayId : last.homeId;
-  const out = [{ place: 1, name: nameOf(last.result.winnerId) }];
-  if (loser) out.push({ place: 2, name: nameOf(loser) });
-  const semi = [last.bracket?.srcHome?.w, last.bracket?.srcAway?.w]
-    .map(id => (id ? byId.get(id) : undefined))
-    .find(m => m && m.result.winnerId);
-  const third = semi
-    ? (semi.result.winnerId === semi.homeId ? semi.awayId : semi.homeId)
-    : null;
-  if (third && third !== loser) out.push({ place: 3, name: nameOf(third) });
+): KnockoutPlace[] {
+  const settled = (m?: Match) => !!m && FINISHED.has(m.result.status) && !!m.result.winnerId;
+  const loserOf = (m: Match) => (m.result.winnerId === m.homeId ? m.awayId : m.homeId);
+  const gf = matches.find(m => m.round === GF_ROUND && m.bracket?.kind === 'final');
+  const reset = matches.find(m => m.round === GF_RESET_ROUND && m.bracket?.kind === 'final');
+  const third = matches.find(m => m.round === THIRD_PLACE_ROUND && m.bracket?.kind === 'final');
+
+  let last: Match | undefined;
+  let knockedOut: Match[];
+  if (gf) {
+    last = reset && !isDormantReset(reset) ? reset : gf;
+    knockedOut = matches.filter(m => m.bracket?.kind === 'losers');
+  } else {
+    const top = Math.max(...matches.map(m => m.round));
+    const finals = matches.filter(m => m.round === top);
+    last = finals.length === 1 ? finals[0] : undefined;
+    knockedOut = matches.filter(m => m !== last);
+  }
+  if (!last || !settled(last)) return [];
+
+  const out: KnockoutPlace[] = [];
+  const add = (place: number, id: string | null) => { if (id) out.push({ place, id, name: nameOf(id) }); };
+  add(1, last.result.winnerId);
+  add(2, loserOf(last));
+  if (settled(third)) { add(3, third!.result.winnerId); add(4, loserOf(third!)); }
+  const placed = new Set(out.map(p => p.id));
+  for (const round of [...new Set(knockedOut.map(m => m.round))].sort((a, b) => b - a)) {
+    const losers = knockedOut.filter(m => m.round === round && settled(m)).map(loserOf)
+      .filter((id): id is string => !!id && !placed.has(id));
+    const place = out.length + 1;
+    for (const id of losers) { placed.add(id); add(place, id); }
+  }
   return out;
 }
+
+/** The places worth a mention on a screen: the podium, shared third included. */
+export const podium = (places: KnockoutPlace[]): KnockoutPlace[] => places.filter(p => p.place <= 3);

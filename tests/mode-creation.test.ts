@@ -21,7 +21,7 @@ import { recordResult } from '../src/engine/result';
 import { genSingleElim } from '../src/engine/elim';
 import { genDoubleElim } from '../src/engine/double';
 import { genRoundRobin, genLeague, genGroupsKnockout } from '../src/engine/generate';
-import { DEFAULT_RULES, type Participant, type RuleSet } from '../src/engine/types';
+import { DEFAULT_RULES, type Match, type Participant, type RuleSet } from '../src/engine/types';
 import { en } from '../src/i18n/en';
 import { pl } from '../src/i18n/pl';
 import { de } from '../src/i18n/de';
@@ -38,11 +38,9 @@ const rowValue = (p: ReturnType<typeof previewStructure>, key: string) =>
 const playable = (ms: { homeId: string | null; awayId: string | null }[]) =>
   ms.filter(m => m.homeId && m.awayId).length;
 /** Rows with one opponent: a free pass, not a match. */
-const freePasses = (ms: { homeId: string | null; awayId: string | null }[]) =>
-  ms.filter(m => (m.homeId === null) !== (m.awayId === null)).length;
-/** Rows with two empty slots: a later round still waiting for a result. */
-const waiting = (ms: { homeId: string | null; awayId: string | null }[]) =>
-  ms.filter(m => !m.homeId && !m.awayId).length;
+const freePasses = (ms: Match[]) => ms.filter(m => m.result.status === 'bye').length;
+/** Rows of a later round, still waiting for at least one side. */
+const waiting = (ms: Match[]) => ms.filter(m => m.result.status === 'tbd').length;
 
 describe('mode catalogue', () => {
   it('describes all nine standard modes', () => {
@@ -54,6 +52,9 @@ describe('mode catalogue', () => {
 
   it('sailing modes are in a separate catalogue', async () => {
     const { SAILING_MODES } = await import('../src/engine/sailing-modes');
+    const { describeEvent } = await import('../src/engine/generate');
+    expect(describeEvent({ format: 'individual-match', discipline: 'sailing' })).toBe('Match racing');
+    expect(describeEvent({ format: 'individual-match' })).not.toBe('Match racing');
     const sailingFormats = SAILING_MODES.map(m => m.format).sort();
     expect(sailingFormats).toEqual([
       'custom-regatta', 'fleet-racing', 'flighted-racing', 'group-stage-finals',
@@ -261,7 +262,7 @@ describe('presets', () => {
 
 describe('structure preview', () => {
   it('counts every mode exactly the way its generator builds it', () => {
-    const cases: [string, (ps: Participant[], r: RuleSet) => { homeId: string | null; awayId: string | null }[]][] = [
+    const cases: [string, (ps: Participant[], r: RuleSet) => Match[]][] = [
       ['single-elimination', (ps, r) => genSingleElim(ps, r).matches],
       ['double-elimination', (ps, r) => genDoubleElim(ps, r).matches],
       ['round-robin', (ps, r) => genRoundRobin(ps, r)],
@@ -514,14 +515,21 @@ describe('draw rules are enforced, not just explained', () => {
     }
   });
 
-  it('leaves a level match undecided when the bracket has a rule for it', () => {
-    const r = rules({ allowDraws: true, drawResolution: 'replay' });
+  it('takes a level cup match only together with the side that goes through', () => {
+    const r = rules({ allowDraws: true, drawResolution: 'penalty' });
     const base = genSingleElim(players(4), r).matches;
-    const out = recordResult(base, base[0].id, { homeScore: 1, awayScore: 1, status: 'played' }, r, { knockout: true });
+    const level = { homeScore: 1, awayScore: 1, status: 'played' as const };
+    const asked = recordResult(base, base[0].id, level, r, { knockout: true });
+    expect(asked.issues).toEqual([translate('en', 'engine.levelPick')]);
+    expect(asked.matches).toBe(base);
+    const winnerId = base[0].awayId;
+    const out = recordResult(base, base[0].id, { ...level, winnerId }, r, { knockout: true });
     expect(out.issues).toEqual([]);
-    const played = out.matches.find(m => m.id === base[0].id)!;
-    expect(played.result.status).toBe('draw');
-    expect(played.result.winnerId).toBeNull();
+    expect(out.matches[0].result).toMatchObject({ homeScore: 1, awayScore: 1, status: 'played', winnerId });
+    const final = out.matches.find(m => m.round === 2)!;
+    expect([final.homeId, final.awayId]).toContain(winnerId);
+    // A stranger cannot be sent through.
+    expect(recordResult(base, base[0].id, { ...level, winnerId: 'nobody' }, r, { knockout: true }).issues).toHaveLength(1);
   });
 
   it('asks for the extra-time result instead of accepting a draw on it', () => {
@@ -831,9 +839,10 @@ describe('the mode specification is complete', () => {
   });
 
   it('names the features it does not have, instead of leaving them implied', () => {
-    // A third-place match is not generated anywhere, and every mode says so.
+    // Only double elimination can end with a third-place match.
     for (const m of MODES) {
-      expect(specFor(m.format).unsupported, m.format).toContain('mode.no.thirdPlace');
+      if (m.format === 'double-elimination') expect(specFor(m.format).unsupported).not.toContain('mode.no.thirdPlace');
+      else expect(specFor(m.format).unsupported, m.format).toContain('mode.no.thirdPlace');
     }
     // Divisions exist nowhere; wildcards only where a group stage exists.
     for (const m of MODES) {

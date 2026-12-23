@@ -92,8 +92,8 @@ export const DEFAULT_ACCENT = '#1f5eff';
 /** Logos are embedded in the project file; keep them small. */
 export const MAX_LOGO_BYTES = 400 * 1024;
 
-/** Regulations are long; `clean()` must not silently cut them at 1200 chars. */
-export const MAX_REGULATION_CHARS = 5000;
+/** Room for the text and a few inline pictures: a cut in the middle would destroy both. */
+export const MAX_REGULATION_CHARS = 1_000_000;
 
 export const DEFAULT_REGULATION: Regulation = {
   title: '',
@@ -188,7 +188,7 @@ export function normalizeBranding(input?: Partial<Branding> | null): Branding {
     sponsorDataUrl: isImageDataUrl(b.sponsorDataUrl) ? b.sponsorDataUrl.trim() : '',
     headerNote: pick('headerNote'),
     footerNote: pick('footerNote'),
-    notes: pick('notes'),
+    notes: cleanLong(b.notes, TEXT_LIMITS.notes),
     accent1: isHexColor(b.accent1) ? b.accent1.trim().toLowerCase() : DEFAULT_ACCENT,
     accent2: isHexColor(b.accent2) ? b.accent2.trim().toLowerCase() : DEFAULT_BRANDING.accent2,
     background: isHexColor(b.background) ? b.background.trim().toLowerCase() : DEFAULT_BRANDING.background,

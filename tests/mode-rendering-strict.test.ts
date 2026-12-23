@@ -285,8 +285,10 @@ describe('11. advanced settings are folded away, not removed', () => {
     // Otherwise a mode with two plain settings gets a permanently useless
     // "Advanced settings" row, which is clutter rather than disclosure.
     for (const m of MODES) {
-      const any = visibleGroups(m.format).some(g => fullyAdvanced(m.format, g));
-      expect(modeHtml(m.format).includes(en['mode.advancedTitle']), m.format).toBe(any);
+      const html = modeHtml(m.format);
+      const folded = html.includes('class="collapse"') && /class="collapse".*rule-group/.test(html);
+      expect(html.includes(en['mode.advancedTitle']), m.format).toBe(folded);
+      expect(html.indexOf('data-field="tiebreakOrder"') < 0 || html.indexOf('data-field="tiebreakOrder"') > html.indexOf('class="collapse"'), m.format).toBe(true);
     }
   });
 

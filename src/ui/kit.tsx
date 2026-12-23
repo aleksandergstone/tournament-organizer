@@ -3,11 +3,12 @@
 // Every screen builds from these so headings, buttons, panels, tables, alerts
 // and empty states look and behave the same everywhere. Nothing here knows
 // about tournament rules — presentation only.
-import type { ReactNode } from 'react';
-import { useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
 import { t } from '../i18n';
 import type { Dict } from '../i18n';
+import { safeHtml } from '../engine/html';
 
 export type Tone = 'neutral' | 'ok' | 'warn' | 'err' | 'info';
 
@@ -108,6 +109,29 @@ export function Field({ label, hint, error, required, children, className = '', 
       {hint && !error ? <span className="f-hint">{hint}</span> : null}
       {error ? <span className="f-err" role="alert">{error}</span> : null}
     </label>
+  );
+}
+
+/**
+ * A number field that leaves the text alone while it is being typed. Only a
+ * number within the limits is passed on; on leaving, the field shows the value
+ * in force again. `empty` allows clearing it.
+ */
+export function NumberInput({ value, min = 0, max = Infinity, step, empty, onChange, ...rest }: {
+  value: number | null | undefined; min?: number; max?: number; step?: number;
+  onChange: (n: number) => void; empty?: () => void;
+  disabled?: boolean; placeholder?: string; style?: CSSProperties; 'aria-label'?: string;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <input type="number" min={min} max={Number.isFinite(max) ? max : undefined} step={step} {...rest} value={typed ?? value ?? ''}
+      onBlur={() => setTyped(null)}
+      onChange={e => {
+        setTyped(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value === '') empty?.();
+        else if (n >= min && n <= max) onChange(n);
+      }} />
   );
 }
 
@@ -394,6 +418,30 @@ export function Meta({ items }: { items: { label: string; value: ReactNode }[] }
   );
 }
 
+/* ---------------------------------------------------------------- pictures */
+
+/** A picture small enough to live inside the project file, or a message saying why not. */
+export async function readImage(file: File, widths: readonly number[]): Promise<string> {
+  if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) throw new Error(t('brand.errType'));
+  if (file.size > 12 * 1024 * 1024) throw new Error(t('brand.errSize'));
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => { throw new Error(t('brand.errType')); });
+    for (const max of widths) {
+      const width = Math.min(max, img.naturalWidth);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = Math.round((img.naturalHeight / img.naturalWidth) * width);
+      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const out = canvas.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.9);
+      if (out.length <= 400 * 1024) return out;
+    }
+  } finally { URL.revokeObjectURL(url); }
+  throw new Error(t('brand.errTooDetailed'));
+}
+
 /* ------------------------------------------------------------- rich text editor */
 
 /**
@@ -412,6 +460,7 @@ export interface RichTextEditorProps {
 export function RichTextEditor({ value, onChange, label, hint, className = '' }: RichTextEditorProps) {
   const t = useT();
   const editorRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [imgErr, setImgErr] = useState('');
 
   const format = (cmd: string, value?: string) => {
@@ -421,34 +470,20 @@ export function RichTextEditor({ value, onChange, label, hint, className = '' }:
   };
 
   const insertImage = async (file: File) => {
-    if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) {
-      setImgErr(t('brand.errType')); return;
-    }
-    if (file.size > 12 * 1024 * 1024) { setImgErr(t('brand.errSize')); return; }
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result ?? ''));
-      fr.onerror = () => reject(new Error('Cannot read image'));
-      fr.readAsDataURL(file);
-    });
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image(); el.onload = () => resolve(el); el.onerror = reject; el.src = dataUrl;
-    });
-    for (const width of [800, 600, 400, 280]) {
-      if (img.width <= width) break;
-      const canvas = document.createElement('canvas');
-      canvas.width = width; canvas.height = Math.round((img.height / img.width) * width);
-      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const out = canvas.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.85);
-      if (out.length <= 400 * 1024) {
-        document.execCommand('insertImage', false, out);
-        editorRef.current?.focus();
-        emit();
-        return;
-      }
-    }
-    setImgErr(t('brand.errTooDetailed'));
+    try {
+      const out = await readImage(file, [800, 600, 400, 280]);
+      editorRef.current?.focus();
+      document.execCommand('insertImage', false, out);
+      emit();
+    } catch (e) { setImgErr(e instanceof Error ? e.message : t('brand.errType')); }
   };
+
+  // Written by hand rather than rendered: React replacing the content on every
+  // keystroke would throw the cursor back to the start.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (el && el !== document.activeElement && el.innerHTML !== value) el.innerHTML = safeHtml(value);
+  }, [value]);
 
   const emit = () => {
     const html = editorRef.current?.innerHTML ?? '';
@@ -464,22 +499,16 @@ export function RichTextEditor({ value, onChange, label, hint, className = '' }:
     <div className={'rich-editor ' + className}>
       {label && <div className="rich-label">{label}</div>}
       {hint && <span className="f-hint">{hint}</span>}
-      <div className="rich-toolbar">
-        <button type="button" title={t('rich.bold')} onClick={() => format('bold')}>B</button>
-        <button type="button" title={t('rich.italic')} onClick={() => format('italic')}>I</button>
-        <button type="button" title={t('rich.heading1')} onClick={() => format('formatBlock', '<h1>')}>H1</button>
-        <button type="button" title={t('rich.heading2')} onClick={() => format('formatBlock', '<h2>')}>H2</button>
-        <button type="button" title={t('rich.ulist')} onClick={() => format('insertUnorderedList')}>⬤</button>
-        <button type="button" title={t('rich.olist')} onClick={() => format('insertOrderedList')}>1.</button>
-        <button type="button" title={t('rich.link')} onClick={() => {
-          const url = window.prompt(t('rich.urlPrompt'));
-          if (url) format('createLink', url);
-        }}>🔗</button>
-        <button type="button" title={t('rich.alignLeft')} onClick={() => format('justifyLeft')}>↔</button>
-        <button type="button" title={t('rich.alignCenter')} onClick={() => format('justifyCenter')}>⌐</button>
-        <button type="button" title={t('rich.alignRight')} onClick={() => format('justifyRight')}>↔</button>
-        <button type="button" title={t('rich.image')} onClick={() => pickImage(document.getElementById('rich-img-input') as HTMLInputElement)}>🖼</button>
-        <input id="rich-img-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
+      {/* The mouse press is swallowed so the selected words stay selected. */}
+      <div className="rich-toolbar" role="toolbar" aria-label={t('rich.toolbar')} onMouseDown={e => { if ((e.target as HTMLElement).tagName === 'BUTTON') e.preventDefault(); }}>
+        <button type="button" className="btn sm" title={t('rich.bold')} aria-label={t('rich.bold')} onClick={() => format('bold')}><b>B</b></button>
+        <button type="button" className="btn sm" title={t('rich.italic')} aria-label={t('rich.italic')} onClick={() => format('italic')}><i>I</i></button>
+        <button type="button" className="btn sm" onClick={() => format('formatBlock', '<h2>')}>{t('rich.heading2')}</button>
+        <button type="button" className="btn sm" onClick={() => format('formatBlock', '<div>')}>{t('rich.text')}</button>
+        <button type="button" className="btn sm" onClick={() => format('insertUnorderedList')}>{t('rich.ulist')}</button>
+        <button type="button" className="btn sm" onClick={() => format('insertOrderedList')}>{t('rich.olist')}</button>
+        <button type="button" className="btn sm" onClick={() => pickImage(fileRef.current)}>{t('rich.image')}</button>
+        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
           onChange={e => { const f = e.target.files?.[0]; if (f) { void insertImage(f); } e.target.value = ''; }} />
         {imgErr && <span className="f-err">{imgErr}</span>}
       </div>
@@ -487,7 +516,7 @@ export function RichTextEditor({ value, onChange, label, hint, className = '' }:
         contentEditable={true}
         onInput={emit}
         onBlur={emit}
-        dangerouslySetInnerHTML={{ __html: value }}
+        role="textbox" aria-multiline="true" aria-label={typeof label === 'string' ? label : undefined}
         spellCheck={false} />
     </div>
   );

@@ -177,6 +177,11 @@ export const t: Translate = (key, params) => {
   return value === undefined ? key : interpolate(value, params);
 };
 
+/** A number the way the current language writes it: 3.4 in English, 3,4 in Polish. */
+export function num(n: number): string {
+  return n.toLocaleString(INTL_LOCALES[active], { maximumFractionDigits: 2, useGrouping: false });
+}
+
 /** Synchronous lookup for a specific locale (tests, SSR). Falls back to English. */
 export function translate(locale: Locale, key: string, params?: Record<string, string | number>): string {
   const dict = getDictSync(locale);

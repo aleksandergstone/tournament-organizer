@@ -91,6 +91,11 @@ const input = (over: Partial<BuildInput> = {}): BuildInput => ({
 });
 
 describe('the snapshot that leaves the device', () => {
+  it('counts the Swiss rounds that are still to be paired', () => {
+    const swiss = tour({ format: 'swiss', rules: { ...DEFAULT_RULES, swissRounds: 3 } });
+    expect(buildSnapshot(input({ tournament: swiss, matches: [matches[0]] })).counts).toEqual({ participants: 2, matches: 3, played: 1, open: 2 });
+  });
+
   it('carries finished numbers, so the site never computes them', () => {
     const s = buildSnapshot(input());
     expect(s.standings).not.toBeNull();
@@ -214,7 +219,7 @@ describe('the event describes itself', () => {
     }));
     expect(branded.event.branding).toMatchObject({
       title: 'Puchar Mistrzów', subtitle: 'Finał sezonu', edition: 'Edycja 12',
-      note: 'Sekretariat: biuro@klub.pl', accent1: '#a23b12',
+      note: 'Sekretariat: biuro@klub.pl', accent: '#a23b12',
     });
     // The logo is an image, not a line of text: it travels on its own field, so a
     // snapshot that has none says nothing rather than carrying an empty string.
@@ -258,13 +263,22 @@ describe('the conversation with the site', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('addresses the publish route and carries the token in the header', async () => {
-    const call = vi.fn().mockResolvedValue({ status: 200, ok: true });
+    const call = vi.fn().mockResolvedValue({ status: 200, ok: true, json: async () => ({ ok: true }) });
     vi.stubGlobal('fetch', call);
     await publishSnapshot(CFG, { v: 1 } as never);
     expect(call).toHaveBeenCalledTimes(1);
     const [url, init] = call.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://results.example/api/club-final/publish');
     expect((init.headers as Record<string, string>)['x-publish-token']).toBe('tok-123');
+  });
+
+  it('sends the owner key, and renumbers results the site thinks are old', async () => {
+    const answers = [{ ok: true, revision: 7, ignored: 'stale revision' }, { ok: true, revision: 8 }];
+    const call = vi.fn().mockImplementation(async () => ({ status: 200, ok: true, json: async () => answers.shift() }));
+    vi.stubGlobal('fetch', call);
+    expect(await publishSnapshot({ ...CFG, ownerKey: 'k1' }, { v: 1, revision: 2 } as never)).toBe(8);
+    expect(JSON.parse(call.mock.calls[1][1].body).revision).toBe(8);
+    expect(call.mock.calls[0][1].headers['x-owner-key']).toBe('k1');
   });
 
   it('treats an already-deleted link as done, not as an error', async () => {
@@ -275,7 +289,7 @@ describe('the conversation with the site', () => {
   });
 
   it('names each refusal the way the screen will show it', async () => {
-    const cases = [[401, 'token'], [422, 'rejected'], [503, 'unconfigured'], [500, 'http']] as const;
+    const cases = [[409, 'taken'], [401, 'token'], [422, 'rejected'], [503, 'unconfigured'], [500, 'http']] as const;
     for (const [status, problem] of cases) {
       answer(status);
       await expect(publishSnapshot(CFG, {} as never), String(status)).rejects.toMatchObject({ problem });
@@ -301,5 +315,16 @@ describe('the activation screen speaks every language', () => {
         expect(label, `${key} in ${loc}`).not.toBe(key);
       }
     }
+  });
+});
+describe('what the organizer personalises reaches the public page', () => {
+  it('publishes both colours, the title and the regulation as safe text', () => {
+    const e = buildSnapshot(input({ tournament: tour({ branding: {
+      eventTitle: 'Puchar Zatoki', accent1: '#a23b12', accent2: '#0b7285',
+      regulation: { title: 'Instrukcja żeglugi', body: '<h2>Start</h2><script>x()</script><p onclick="y()">Flaga</p>', includeInDocs: false },
+    } }) })).event;
+    expect(e.name).toBe('Puchar Zatoki');
+    expect(e.branding).toMatchObject({ accent: '#a23b12', accent2: '#0b7285' });
+    expect(e.regulation).toEqual({ title: 'Instrukcja żeglugi', body: '<h2>Start</h2><p>Flaga</p>' });
   });
 });

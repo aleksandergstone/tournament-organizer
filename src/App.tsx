@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useApp, Screen } from './state/store';
+import { useEffect, useState, type ReactNode } from 'react';
+import { overviewScreenForFormat, useApp, Screen } from './state/store';
 import { APP_NAME, APP_VERSION } from './version';
 import Home from './ui/Home';
 import Wizard from './ui/Wizard';
@@ -26,15 +26,59 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { nowIso } from './engine/types';
 import { useT, type Dict } from './i18n';
 import TournamentTypePicker from './ui/TournamentTypePicker';
+import Display from './ui/Display';
+import SailingWizard from './ui/sailing/SailingWizard';
+import SailingOverview from './ui/sailing/SailingOverview';
+import SailingBoats from './ui/sailing/SailingBoats';
+import SailingRaces from './ui/sailing/SailingRaces';
+import SailingStandings from './ui/sailing/SailingStandings';
+import SailingSettings from './ui/sailing/SailingSettings';
+import { isFleetRegatta } from './engine/sailing-modes';
+import { disk } from './engine/storage';
+import type { Domain } from './engine/model';
 
-// Navigation grouped by what the organizer is doing.
-// The second group shows only screens that apply to the current format:
-// bracket appears for elimination formats, schedule for fixture-based formats,
-// output/personalize/publish are always available once a project exists.
-const NAV: { items: readonly (readonly [Screen, keyof Dict])[] }[] = [
-  { items: [['home', 'nav.home'], ['overview', 'nav.overview'], ['participants', 'nav.participants'], ['rules', 'nav.rules']] },
-  { items: [['bracket', 'nav.bracket'], ['schedule', 'nav.schedule'], ['matches', 'nav.results'], ['standings', 'nav.standings'], ['regulation', 'nav.regulation'], ['export', 'nav.output'], ['personalize', 'nav.personalize'], ['publish', 'nav.publish']] },
-];
+type NavGroup = { title: keyof Dict; items: [Screen, keyof Dict][] };
+
+/**
+ * The menu of one project, grouped by when the organizer needs it: before the
+ * event, during it, and when showing it to others. Only screens that do
+ * something for this format are listed.
+ */
+export function navFor(d: Domain): NavGroup[] {
+  const f = d.tournament.format;
+  const share: NavGroup = { title: 'nav.groupShare', items: [['export', 'nav.output'], ['personalize', 'nav.personalize'], ['publish', 'nav.publish']] };
+  if (isFleetRegatta(f)) {
+    return [
+      { title: 'nav.groupSetup', items: [['sailing-overview', 'nav.overview'], ['sailing-boats', 'sail.boats'], ['sailing-settings', 'nav.rules'], ['regulation', 'nav.regulation']] },
+      { title: 'nav.groupPlay', items: [['sailing-races', 'sail.races'], ['sailing-standings', 'nav.standings'], ['display', 'nav.display']] },
+      share,
+    ];
+  }
+  return [
+    { title: 'nav.groupSetup', items: [['overview', 'nav.overview'], ['participants', 'nav.participants'], ['rules', 'nav.rules'], ['regulation', 'nav.regulation']] },
+    { title: 'nav.groupPlay', items: [
+      ['schedule', 'nav.schedule'], ['matches', 'nav.results'],
+      ...(hasBracket(f) ? [['bracket', 'nav.bracket'] as [Screen, keyof Dict]] : []),
+      ['standings', hasPointTable(f) ? 'nav.standings' : 'st.finalTitle'], ['display', 'nav.display'],
+    ] },
+    share,
+  ];
+}
+
+/** Screens that belong to the app rather than to the open project. */
+const APP_SCREENS: ReadonlySet<Screen> = new Set(['home', 'wizard', 'settings', 'import', 'tournament-type', 'sailing-wizard', 'codes']);
+
+/** The projector window: the project that is open next door, refreshed as it is saved. */
+function DisplayWindow() {
+  const { openProject, hasProject } = useApp();
+  useEffect(() => {
+    const load = () => { const id = disk.lastOpenId(); if (id) openProject(id); };
+    load();
+    window.addEventListener('storage', load);
+    return () => window.removeEventListener('storage', load);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return hasProject ? <Display /> : null;
+}
 
 export default function App() {
   const { screen, go, back, undo_, redo_, canUndo, canRedo, save, dirty, lastSaved, saveError, hasProject,
@@ -100,89 +144,98 @@ export default function App() {
     }
   }, [hasProject, domain, update, go, setFocusMatch]);
 
+  if (window.location.hash === '#display') return <DisplayWindow />;
+  if (screen === 'display' && hasProject) return <Display />;
+
+  const inProject = hasProject && !APP_SCREENS.has(screen);
   return (
     <div>
       <div className="topbar">
-        <span className="brand" title={`${APP_NAME} ${APP_VERSION}`}>TO</span>
+        <button className="brand" onClick={() => go('home')} title={`${APP_NAME} ${APP_VERSION}`}
+          aria-current={screen === 'home' ? 'page' : undefined}>{t('nav.allEvents')}</button>
         {hasProject && domain.tournament.name ? (
-          <span className="topbar-proj" title={t('nav.openTournament')}>{domain.tournament.name}</span>
+          <button className="topbar-proj" title={t('nav.openTournament')}
+            onClick={() => go(overviewScreenForFormat(domain.tournament.format))}>{domain.tournament.name}</button>
         ) : null}
-        <nav>{NAV.map((group, gi) => {
-          // The bracket only exists when the format has one; QR codes are
-          // temporarily parked, so they do not clutter the navigation.
-          // Sailing events have their own data model and workflow, so only
-          // their dedicated navigation is shown instead of tournament screens.
-          const SAILING_FORMATS = ['fleet-racing', 'match-racing', 'team-racing', 'round-robin', 'knockout', 'group-stage-finals', 'flighted-racing', 'medal-race', 'custom-regatta'];
-          const isSailing = SAILING_FORMATS.includes(domain.tournament.format);
-          const items = group.items.filter(([k]) => {
-            if (k === 'codes') return false;
-            if (k === 'bracket' && !hasBracket(domain.tournament.format)) return false;
-            if (k === 'standings' && !hasPointTable(domain.tournament.format)) return false;
-            if (k === 'schedule' && !hasPointTable(domain.tournament.format) && !hasBracket(domain.tournament.format)) return false;
-            if (k.startsWith('sailing-') && !isSailing) return false;
-            if (isSailing && k !== 'home' && !k.startsWith('sailing-')) return false;
-            return true;
-          });
-          if (!items.length) return null;
-          return (
-            <span className="nav-group" key={gi}>
-              {gi > 0 ? <span className="divider" /> : null}
-              {items.map(([k, label]) => (
-                <button
-                  key={k}
-                  className={screen === k ? 'on' : ''}
-                  // "Where am I?" has to be answerable by a screen reader and not
-                  // only by a colour, and the colour alone also fails anyone who
-                  // cannot separate the accent from the dark bar.
-                  aria-current={screen === k ? 'page' : undefined}
-                  onClick={() => go(k)}
-                  disabled={(k !== 'home' && !hasProject)}
-                >{t(label)}</button>
-              ))}
-            </span>
-          );
-        })}</nav>
         <span className="sp" />
         <span className="acts">
-          <button onClick={undo_} disabled={!canUndo} title={t('nav.undo') + ' (Ctrl+Z)'} aria-label={t('nav.undo')}>{t('nav.undo')}</button>
-          <button onClick={redo_} disabled={!canRedo} title={t('nav.redo') + ' (Ctrl+Y)'} aria-label={t('nav.redo')}>{t('nav.redo')}</button>
-          <button onClick={save} title={t('nav.saveNow')} className={dirty ? 'primary-save' : ''}>{dirty ? t('common.unsaved') : t('common.saved')}</button>
-          <span className={'save-state' + (dirty ? ' dirty' : '')}>{lastSaved ? new Date(lastSaved).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>
-          <span className="divider" />
-          <button onClick={() => go('settings')} title={t('nav.settings')} aria-label={t('nav.settings')}>{t('nav.settings')}</button>
+          {hasProject && <>
+            <button onClick={undo_} disabled={!canUndo} title={t('nav.undo') + ' (Ctrl+Z)'}>{t('nav.undo')}</button>
+            <button onClick={redo_} disabled={!canRedo} title={t('nav.redo') + ' (Ctrl+Y)'}>{t('nav.redo')}</button>
+            <button onClick={save} title={t('nav.saveNow')} className={dirty ? 'primary-save' : ''}>
+              {dirty ? t('common.unsaved') : t('common.saved')}
+              {!dirty && lastSaved ? ' ' + new Date(lastSaved).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+            </button>
+            <span className="divider" />
+          </>}
+          <button onClick={() => go('settings')} className={screen === 'settings' ? 'on' : ''}
+            aria-current={screen === 'settings' ? 'page' : undefined}>{t('nav.settings')}</button>
         </span>
       </div>
-      {(saveError || linkMsg) && (
-        <div className="wrap" style={{ paddingTop: 14, paddingBottom: 0 }}>
-          {saveError && (
-            <Alert tone="err" title={t('error.save.title')}>
-              {t('error.save.body', { action: t('error.save.action') })}
-            </Alert>
+      <div className={inProject ? 'shell' : undefined}>
+        {inProject && (
+          <nav className="sidenav" aria-label={t('nav.projectMenu')}>
+            {navFor(domain).map(group => (
+              <div className="nav-group" key={group.title}>
+                <h2>{t(group.title)}</h2>
+                {group.items.map(([k, label]) => (
+                  <button key={k} className={screen === k ? 'on' : ''} aria-current={screen === k ? 'page' : undefined}
+                    onClick={() => go(k)}>{t(label)}</button>
+                ))}
+              </div>
+            ))}
+          </nav>
+        )}
+        <main>
+          {(saveError || linkMsg) && (
+            <div className="wrap" style={{ paddingTop: 14, paddingBottom: 0 }}>
+              {saveError && (
+                <Alert tone="err" title={t('error.save.title')}>
+                  {t('error.save.body', { action: t('error.save.action') })}
+                </Alert>
+              )}
+              {linkMsg && (
+                <Alert tone={linkMsg.kind === 'err' ? 'err' : 'ok'}>
+                  {linkMsg.kind === 'err' ? <b>{t('link.failed')}</b> : null}{linkMsg.text}
+                </Alert>
+              )}
+            </div>
           )}
-          {linkMsg && (
-            <Alert tone={linkMsg.kind === 'err' ? 'err' : 'ok'}>
-              {linkMsg.kind === 'err' ? <b>{t('link.failed')}</b> : null}{linkMsg.text}
-            </Alert>
-          )}
-        </div>
-      )}
-      {screen === 'home' && <Home />}
-      {screen === 'wizard' && <Wizard />}
-      {screen === 'overview' && (hasProject ? <Overview /> : <Home />)}
-      {screen === 'participants' && (hasProject ? <Participants /> : <Home />)}
-      {screen === 'rules' && (hasProject ? <Rules /> : <Home />)}
-      {screen === 'bracket' && (hasProject ? <Bracket /> : <Home />)}
-      {screen === 'matches' && (hasProject ? <Matches /> : <Home />)}
-      {screen === 'standings' && (hasProject ? <Standings /> : <Home />)}
-      {screen === 'regulation' && (hasProject ? <RegulationTab /> : <Home />)}
-      {screen === 'schedule' && (hasProject ? <Schedule /> : <Home />)}
-      {screen === 'codes' && <ComingSoon title="codes" />}
-      {screen === 'export' && (hasProject ? <Output /> : <Home />)}
-      {screen === 'personalize' && (hasProject ? <Personalize /> : <Home />)}
-      {screen === 'publish' && (hasProject ? <Publish /> : <Home />)}
-      {screen === 'settings' && <Settings />}
-      {screen === 'import' && <Import />}
-      {screen === 'tournament-type' && <TournamentTypePicker />}
+          {/* A crash on one screen must leave the menu and every other screen usable. */}
+          <ErrorBoundary key={screen}>{screenFor(screen, hasProject)}</ErrorBoundary>
+        </main>
+      </div>
     </div>
   );
+}
+
+function screenFor(screen: Screen, hasProject: boolean): ReactNode {
+  switch (screen) {
+    case 'wizard': return <Wizard />;
+    case 'settings': return <Settings />;
+    case 'import': return <Import />;
+    case 'tournament-type': return <TournamentTypePicker />;
+    case 'sailing-wizard': return <SailingWizard />;
+    case 'codes': return <ComingSoon title="codes" />;
+  }
+  if (!hasProject) return <Home />;
+  switch (screen) {
+    case 'overview': return <Overview />;
+    case 'participants': return <Participants />;
+    case 'rules': return <Rules />;
+    case 'bracket': return <Bracket />;
+    case 'matches': return <Matches />;
+    case 'standings': return <Standings />;
+    case 'regulation': return <RegulationTab />;
+    case 'schedule': return <Schedule />;
+    case 'export': return <Output />;
+    case 'personalize': return <Personalize />;
+    case 'publish': return <Publish />;
+    case 'sailing-overview': return <SailingOverview />;
+    case 'sailing-boats': return <SailingBoats />;
+    case 'sailing-races': return <SailingRaces />;
+    case 'sailing-standings': return <SailingStandings />;
+    case 'sailing-settings': return <SailingSettings />;
+    default: return <Home />;
+  }
 }

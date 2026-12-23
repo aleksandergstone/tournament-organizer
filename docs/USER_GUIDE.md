@@ -145,10 +145,12 @@ exact page that gets printed, so what you see is what leaves the app.
    in one file). In a knockout event the *standings* document is called **Final
    result** and prints the places instead of a table — a bracket has no points to
    rank by.
-2. **Set the branding** — event title, competition subtitle, season/edition, event
-   logo, optional sponsor logo, a header line, footer text, a notes block and an
-   accent colour. Branding belongs to the project: it is saved, exported, synced and
-   used by every document.
+2. **Set the look** in **Look and details** — name, venue and dates; logo and colours;
+   title, competition, edition, header, footer and notes. The screen previews both the
+   document and the header of the online page, and marks which texts also go online. The
+   settings belong to the project: they are saved, exported, synced and used by every
+   document. Rules written in **Regulations** print as a document and, once the event is
+   published, appear as a page of the site.
 3. **Produce it** — **Save as PDF**, **Print…**, or **Save CSV** for spreadsheets.
 4. **Save project file…** — one portable `.top.json` with the whole project (backup,
    move to another PC).

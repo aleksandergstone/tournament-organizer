@@ -1,12 +1,11 @@
 // Overview — one screen that says where the tournament stands and what to do next.
 import { useApp } from '../state/store';
 import { describeFormat, hasPointTable } from '../engine/generate';
-import { knockoutPlaces } from '../engine/bracket-view';
+import { knockoutPlaces, podium } from '../engine/bracket-view';
+import { matchCounts } from '../engine/display';
 import { describeAudit } from '../engine/audit';
 import { Collapse, Empty, Meta, Page, Panel } from './kit';
-import { useT } from '../i18n';
-
-const FINISHED = new Set(['played', 'draw', 'walkover', 'overtime']);
+import { useT, num } from '../i18n';
 
 export default function Overview() {
   const { domain, standings, go } = useApp();
@@ -14,20 +13,19 @@ export default function Overview() {
   const tr = useT();
   const t = domain.tournament;
   const names = new Map(domain.participants.map(p => [p.id, p.name]));
-  const played = domain.matches.filter(m => FINISHED.has(m.result.status)).length;
-  const open = domain.matches.length - played;
+  const { played, open, total } = matchCounts(domain.matches);
   const hasBracket = domain.matches.length > 0;
   // Points only rank a league, a Swiss run or a group stage.
   const points = hasPointTable(domain.tournament.format);
-  const places = knockoutPlaces(
+  const places = podium(knockoutPlaces(
     domain.matches.filter(m => !m.groupId),
-    id => (id ? names.get(id) ?? tr('common.unknown') : ''));
+    id => (id ? names.get(id) ?? tr('common.unknown') : '')));
 
   // One clear next step, in the order an organizer actually works in.
   const next = !domain.participants.length
     ? { label: tr('overview.nextParticipants'), to: 'participants' as const, why: tr('overview.nextParticipantsWhy') }
     : !hasBracket
-      ? { label: tr('overview.nextBracket'), to: 'rules' as const, why: tr('overview.nextBracketWhy') }
+      ? { label: tr('overview.nextGenerate'), to: 'rules' as const, why: tr('overview.nextBracketWhy') }
       : open > 0
         ? { label: tr('overview.nextResults'), to: 'matches' as const, why: open === 1 ? tr('overview.nextResultsWhyOne') : tr('overview.nextResultsWhy', { n: open }) }
         : { label: tr('overview.nextStandings'), to: 'standings' as const, why: tr('overview.nextStandingsWhy') };
@@ -35,20 +33,20 @@ export default function Overview() {
   return (
     <Page
       title={t.name || tr('app.untitled')}
-      sub={`${t.sport} · ${describeFormat(t.format)}${t.location ? ' · ' + t.location : ''}`}
-      actions={<button className="btn primary" onClick={() => go(next.to)}>{next.label}</button>}
+      sub={[t.sport, t.discipline === 'sailing' ? '' : describeFormat(t.format), t.location].filter(Boolean).join(', ')}
     >
       <Panel>
         <Meta items={[
           { label: tr('common.players'), value: domain.participants.length },
-          { label: tr('common.matches'), value: domain.matches.length },
-          { label: tr('common.played'), value: `${played}/${domain.matches.length}` },
-          { label: tr('common.open'), value: open },
+          { label: tr('common.played'), value: `${played}/${total}` },
+          { label: tr('overview.open'), value: open },
         ]} />
-        <p className="table-note">{next.why}</p>
+        <div className="next-step">
+          <p>{next.why}</p>
+          <button className="btn primary" onClick={() => go(next.to)}>{next.label}</button>
+        </div>
       </Panel>
 
-      <div className="grid2">
         <Panel title={tr(points ? 'overview.ranking' : 'st.finalTitle')}
           sub={tr(points ? 'overview.rankingSub' : 'st.finalSub')}>
           {!points ? (
@@ -56,14 +54,13 @@ export default function Overview() {
               <Empty
                 title={tr('st.noChampionYet')}
                 hint={tr('st.enterResultsFirst')}
-                action={<button className="btn primary" onClick={() => go('matches')}>{tr('overview.enterResults')}</button>}
               />
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead><tr><th className="num">{tr('doc.place')}</th><th>{tr('st.colWho')}</th></tr></thead>
                   <tbody>{places.map(p => (
-                    <tr key={p.place} className={p.place === 1 ? 'champion' : ''}>
+                    <tr key={p.id} className={p.place === 1 ? 'champion' : ''}>
                       <td className="rank num">{p.place}</td>
                       <td className="name">{p.name}</td>
                     </tr>
@@ -75,7 +72,6 @@ export default function Overview() {
             <Empty
               title={tr('overview.noResults')}
               hint={tr('overview.noResultsHint')}
-              action={<button className="btn primary" onClick={() => go('matches')}>{tr('overview.enterResults')}</button>}
             />
           ) : (
             <div className="table-wrap">
@@ -85,32 +81,13 @@ export default function Overview() {
                   <tr key={s.participantId}>
                     <td className="rank">{s.rank}</td>
                     <td className="name">{names.get(s.participantId)}</td>
-                    <td className="num"><b>{s.points}</b></td>
+                    <td className="num"><b>{num(s.points)}</b></td>
                   </tr>
                 ))}</tbody>
               </table>
             </div>
           )}
         </Panel>
-
-        {/* Six shortcuts that already exist in the navigation bar. Kept, because a jump
-            from here saves a trip, but folded: while working, the standings and
-            the next step are what this screen is for. */}
-        <Collapse title={tr('overview.goTo')} sub={tr('overview.goToSub')}>
-          <div className="stack">
-            <div className="row"><button className="btn" onClick={() => go('participants')}>{tr('nav.participants')}</button>
-              <span className="muted">{tr('overview.shortParticipants')}</span></div>
-            <div className="row"><button className="btn" onClick={() => go('rules')}>{tr('nav.rules')}</button>
-              <span className="muted">{tr('overview.shortRules')}</span></div>
-            <div className="row"><button className="btn" onClick={() => go('matches')}>{tr('nav.results')}</button>
-              <span className="muted">{open} {tr('common.open').toLowerCase()}</span></div>
-            <div className="row"><button className="btn" onClick={() => go('schedule')}>{tr('nav.schedule')}</button>
-              <span className="muted">{tr('overview.shortSchedule')}</span></div>
-            <div className="row"><button className="btn" onClick={() => go('export')}>{tr('out.title')}</button>
-              <span className="muted">{tr('overview.shortOutput')}</span></div>
-          </div>
-        </Collapse>
-      </div>
 
       {/* The log is a record to check afterwards, not the thing to act on. It was the
           longest block on the screen and sat below the one thing that mattered,

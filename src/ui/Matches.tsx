@@ -4,12 +4,14 @@
 // outcomes (draw, extra time, walkover, interrupted, reset) live behind a
 // disclosure so the list stays scannable. Corrections are announced, because a
 // changed result re-computes the downstream bracket.
-import { useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../state/store';
 import { Match } from '../engine/types';
-import { recordResult, EditSpec } from '../engine/result';
+import { applyWithdrawals, recordResult, EditSpec } from '../engine/result';
 import { swissPairings } from '../engine/swiss';
 import { computeStandings } from '../engine/standings';
+import { isDormantReset } from '../engine/double';
+import { matchCounts } from '../engine/display';
 import { Alert, Empty, KeyHint, Page, Segmented, StatusPill, Toolbar } from './kit';
 import { useT } from '../i18n';
 
@@ -21,7 +23,7 @@ export default function Matches() {
   const { domain, update, go, focusMatch, setFocusMatch } = useApp();
   const [q, setQ] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(true);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState<{ id: string; text: string } | null>(null);
   const [corrected, setCorrected] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -29,8 +31,10 @@ export default function Matches() {
   const pn = (id: string | null) => (id ? names.get(id) ?? t('common.unknown') : t('common.tbd'));
   const knockout = KNOCKOUT.has(domain.tournament.format);
   const isKoMatch = (m: Match) => knockout || m.bracket?.eliminatedOnLoss === true;
-  let list = domain.matches;
-  if (onlyOpen) list = list.filter(m => m.result.status !== 'bye' && !FINISHED.has(m.result.status));
+  let list = domain.matches.filter(m => !isDormantReset(m));
+  // Files from older versions may hold a drawn cup match nobody won: still open.
+  const isDone = (m: Match) => FINISHED.has(m.result.status) && !(isKoMatch(m) && !m.result.winnerId);
+  if (onlyOpen) list = list.filter(m => m.result.status !== 'bye' && !isDone(m));
   if (q) list = list.filter(m => (pn(m.homeId) + ' ' + pn(m.awayId) + ' ' + m.roundName).toLowerCase().includes(q.toLowerCase()));
   const visible = list.slice(0, 200);
   // A QR code may point at a match hidden by the current filter — always show it.
@@ -40,18 +44,12 @@ export default function Matches() {
   const apply = (m: Match, spec: EditSpec) => {
     const wasFinished = FINISHED.has(m.result.status);
     const r = recordResult(domain.matches, m.id, spec, domain.tournament.rules, { knockout: isKoMatch(m) });
-    if (r.issues.length) { setErr(r.issues[0]); return; }
-    setErr('');
+    if (r.issues.length) { setErr({ id: m.id, text: r.issues[0] }); return; }
+    setErr(null);
     setCorrected(wasFinished ? m.id : null);
-    update(() => ({ tournament: domain.tournament, participants: domain.participants, groups: domain.groups, matches: r.matches, audit: domain.audit, resources: domain.resources ?? [] }), `result.edit ${pn(m.homeId)}-${pn(m.awayId)}`);
+    const out = new Set(domain.participants.filter(p => !p.active).map(p => p.id));
+    update(d => ({ ...d, matches: applyWithdrawals(r.matches, out).matches }), `result.edit ${pn(m.homeId)}-${pn(m.awayId)}`);
   };
-  const setScore = (m: Match, hs: number | null, as: number | null) => {
-    update(d => ({ ...d, matches: d.matches.map(x => x.id === m.id ? { ...x, result: { ...x.result, homeScore: hs, awayScore: as } } : x) }), 'result.score-draft');
-  };
-  const commitPlayed = (m: Match, status: 'played' | 'draw' | 'overtime' = 'played') =>
-    apply(m, { homeScore: m.result.homeScore, awayScore: m.result.awayScore, status });
-  const setStatus = (m: Match, status: Match['result']['status'], winnerId?: string | null) =>
-    apply(m, status === 'walkover' ? { status, walkoverWinnerId: winnerId ?? undefined } : { status, clearScores: status !== 'played' && status !== 'overtime' && status !== 'draw' });
   const nextSwiss = () => {
     update(d => {
       const st = computeStandings(d.participants, d.matches, d.tournament.rules);
@@ -66,19 +64,25 @@ export default function Matches() {
     else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); setSel(s => Math.max(s - 1, 0)); }
     else if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
   };
-  const openCount = domain.matches.filter(m => m.result.status !== 'bye' && !FINISHED.has(m.result.status)).length;
-
+  const counts = matchCounts(domain.matches);
+  const swiss = domain.tournament.format === 'swiss';
+  const round = Math.max(0, ...domain.matches.map(m => m.round));
+  const rounds = domain.tournament.rules.swissRounds ?? 5;
+  // The next pairing is made from the standings, so it has to wait for them.
+  const canPair = swiss && domain.matches.length > 0 && counts.open === 0 && round < rounds;
 
   return (
     <Page
       title={t('res.title')}
-      sub={t('res.openOf', { open: openCount, total: domain.matches.length })}
-      actions={domain.tournament.format === 'swiss'
-        ? <button className="btn" onClick={nextSwiss}>{t('res.nextRoundGo')}</button>
+      sub={t('res.openOf', { open: counts.open, total: counts.total })}
+      actions={canPair
+        ? <button className="btn primary" onClick={nextSwiss}>{t('res.pairRound', { n: round + 1, total: rounds })}</button>
         : undefined}
     >
       <div onKeyDown={onKey}>
-      {err && <Alert tone="err" title={t('res.notSaved')}>{err} {t('engine.scorePair')}</Alert>}
+      {swiss && !canPair && domain.matches.length > 0 && (
+        <p className="table-note">{t(counts.open > 0 ? 'res.swissWait' : 'res.swissDone', { n: round, total: rounds })}</p>
+      )}
       {corrected && (
         <Alert tone="ok" title={t('res.corrected')}
           actions={<button className="btn sm quiet" onClick={() => setCorrected(null)}>{t('common.dismiss')}</button>}>
@@ -123,67 +127,16 @@ export default function Matches() {
           )}
 
 
-          {shown.map((m, i) => {
-            const done = FINISHED.has(m.result.status);
-            const canEnterResult = m.result.status !== 'bye' && m.result.status !== 'tbd'
-              && !!m.homeId && !!m.awayId;
-            const winner = m.result.winnerId;
-            return (
-              <div
-                key={m.id}
-                className={'card mcard ' + (i === sel && !done ? 'current' : '') + (done ? ' done' : '')
-                  + (focusM && m.id === focusM.id ? ' from-code' : '')}
-                onClick={() => setSel(i)}
-              >
-                <div className="mcard-head">
-                  <span className="round">{m.roundName}</span>
-                  {m.venue ? <span className="venue">{m.venue}</span> : null}
-                  <span className="sp" />
-                  <StatusPill status={m.result.status} />
-                </div>
-                <div className="mcard-body">
-                  <div className="mcard-sides">
-                    <span className={'side' + (winner && winner === m.homeId ? ' win' : '')}>{pn(m.homeId)}</span>
-                    <span className="vs">vs</span>
-                    <span className={'side' + (winner && winner === m.awayId ? ' win' : '')}>{pn(m.awayId)}</span>
-                  </div>
-                  {canEnterResult ? (
-                    <>
-                      <div className="mcard-score" onClick={e => e.stopPropagation()}>
-                        <input type="number" min={0} value={m.result.homeScore ?? ''} aria-label={`${pn(m.homeId)} score`}
-                          onChange={e => setScore(m, e.target.value === '' ? null : Number(e.target.value), m.result.awayScore)}
-                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitPlayed(m); } e.stopPropagation(); }} />
-                        <span className="sep">:</span>
-                        <input type="number" min={0} value={m.result.awayScore ?? ''} aria-label={`${pn(m.awayId)} score`}
-                          onChange={e => setScore(m, m.result.homeScore, e.target.value === '' ? null : Number(e.target.value))}
-                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitPlayed(m); } e.stopPropagation(); }} />
-                      </div>
-                      <button className={'btn' + (i === sel && !done ? ' primary' : '')} onClick={() => commitPlayed(m)}>
-                        {done ? t('res.correct') : t('res.save')}
-                      </button>
-                    </>
-                  ) : <span className="muted" style={{ marginLeft: 'auto', alignSelf: 'center', fontSize: 13 }}>{t(m.result.status === 'bye' ? 'engine.bye' : 'engine.tbd')}</span>}
-                </div>
-                {canEnterResult && <div className="mcard-extra" onClick={e => e.stopPropagation()}>
-                  <details className="disclosure">
-                    <summary>{t('res.otherOutcomes')}</summary>
-                    <div className="row" style={{ marginTop: 8 }}>
-                      {!isKoMatch(m) && <button className="btn sm" onClick={() => commitPlayed(m, 'draw')}>{t('status.draw')}</button>}
-                      {domain.tournament.rules.overtimeAllowed && <button className="btn sm" onClick={() => commitPlayed(m, 'overtime')}>{t('status.overtime')}</button>}
-                      <button className="btn sm" onClick={() => setStatus(m, 'unfinished')}>{t('res.notFinished')}</button>
-                      <button className="btn sm" onClick={() => setStatus(m, 'interrupted')}>{t('res.interrupted')}</button>
-                      <select value={m.result.walkoverWinnerId ?? m.homeId ?? ''} aria-label={t('res.walkoverWinner')}
-                        onChange={e => setStatus(m, 'walkover', e.target.value)}>
-                        <option value={m.homeId ?? ''}>{t('res.walkoverFor', { name: pn(m.homeId) })}</option>
-                        <option value={m.awayId ?? ''}>{t('res.walkoverFor', { name: pn(m.awayId) })}</option>
-                      </select>
-                      {done && <button className="btn sm quiet" onClick={() => setStatus(m, 'scheduled')}>{t('res.reset')}</button>}
-                    </div>
-                  </details>
-                </div>}
-              </div>
-            );
-          })}
+          {shown.map((m, i) => (
+            <Fragment key={m.id}>
+            {m.roundName !== shown[i - 1]?.roundName && <h2 className="round-head">{m.roundName}</h2>}
+            <MatchCard m={m} home={pn(m.homeId)} away={pn(m.awayId)} current={i === sel}
+              pinned={m.id === focusM?.id} error={err?.id === m.id ? err.text : undefined}
+              knockout={isKoMatch(m)} canDraw={!isKoMatch(m) && domain.tournament.rules.allowDraws}
+              canOvertime={!!domain.tournament.rules.overtimeAllowed}
+              onSelect={() => setSel(i)} onApply={spec => apply(m, spec)} />
+            </Fragment>
+          ))}
           <KeyHint>
             {t('res.keyhint', { down: 'j', up: 'k', enter: 'Enter', slash: '/' })}
           </KeyHint>
@@ -191,5 +144,86 @@ export default function Matches() {
       )}
       </div>
     </Page>
+  );
+}
+
+/**
+ * One match. The score being typed belongs to the card until it is saved, so a
+ * half-entered or half-corrected result never reaches the table or the bracket.
+ */
+function MatchCard({ m, home, away, current, pinned, error, knockout, canDraw, canOvertime, onSelect, onApply }: {
+  m: Match; home: string; away: string; current: boolean; pinned: boolean; error?: string;
+  knockout: boolean; canDraw: boolean; canOvertime: boolean; onSelect(): void; onApply(spec: EditSpec): void;
+}) {
+  const t = useT();
+  const stored = m.result;
+  const text = (n: number | null) => (n === null ? '' : String(n));
+  const [hs, setHs] = useState(text(stored.homeScore));
+  const [as, setAs] = useState(text(stored.awayScore));
+  useEffect(() => { setHs(text(stored.homeScore)); setAs(text(stored.awayScore)); }, [stored.homeScore, stored.awayScore, stored.status]);
+  const done = FINISHED.has(stored.status);
+  const playable = stored.status !== 'bye' && stored.status !== 'tbd' && !!m.homeId && !!m.awayId;
+  const num = (v: string) => (v.trim() === '' ? null : Number(v));
+  const save = (status: 'played' | 'draw' | 'overtime' = 'played', winnerId?: string | null) =>
+    onApply({ homeScore: num(hs), awayScore: num(as), status, winnerId });
+  const level = knockout && hs !== '' && num(hs) === num(as);
+  const other = (status: Match['result']['status'], walkoverWinnerId?: string | null) =>
+    onApply(status === 'walkover' ? { status, walkoverWinnerId, clearScores: true } : { status, clearScores: true });
+  const box = (value: string, set: (v: string) => void, name: string) => (
+    <input type="number" min={0} step="any" inputMode="decimal" value={value} aria-label={t('res.scoreOf', { name })}
+      onChange={e => set(e.target.value)}
+      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save(); } e.stopPropagation(); }} />
+  );
+  const [more, setMore] = useState(false);
+  const cls = (id: string | null) => 'side' + (stored.winnerId && stored.winnerId === id ? ' win' : '');
+  const quiet = stored.status === 'scheduled' || stored.status === 'played' || stored.status === 'draw' || stored.status === 'tbd';
+  if (stored.status === 'bye') {
+    return <p className="mcard-bye"><b>{m.homeId ? home : away}</b> {t('res.rests')}</p>;
+  }
+  return (
+    <div className={'card mcard' + (current && !done ? ' current' : '') + (done ? ' done' : '') + (pinned ? ' from-code' : '')} onClick={onSelect}>
+      <div className="mcard-body">
+        <span className={cls(m.homeId) + ' home'}>{home}</span>
+        {playable ? (
+          <span className="mcard-score">{box(hs, setHs, home)}<span className="sep">:</span>{box(as, setAs, away)}</span>
+        ) : <span className="mcard-score muted">–</span>}
+        <span className={cls(m.awayId)}>{away}</span>
+        <span className="mcard-acts">
+          {playable && <>
+            <button className={'btn' + (current && !done ? ' primary' : '')} onClick={() => save()}>
+              {done ? t('res.correct') : t('res.save')}
+            </button>
+            <button className="btn quiet" aria-expanded={more} onClick={() => setMore(v => !v)}>{t('res.other')}</button>
+          </>}
+        </span>
+      </div>
+      {(m.venue || !quiet) && (
+        <p className="mcard-note">
+          {!quiet && <StatusPill status={stored.status} />}
+          {m.venue ? <span>{m.venue}</span> : null}
+        </p>
+      )}
+      {error && <p className="f-err mcard-err" role="alert">{t('res.notSaved')}: {error}</p>}
+      {playable && level && (error || !done) && (
+        <div className="mcard-extra">
+          <button className="btn sm" onClick={() => save('played', m.homeId)}>{t('res.goesThrough', { name: home })}</button>
+          <button className="btn sm" onClick={() => save('played', m.awayId)}>{t('res.goesThrough', { name: away })}</button>
+        </div>
+      )}
+      {done && stored.winnerId && level && stored.homeScore === num(hs) && (
+        <p className="mcard-note"><span>{t('doc.wentThrough', { name: stored.winnerId === m.homeId ? home : away })}</span></p>
+      )}
+      {playable && more && (
+        <div className="mcard-extra">
+          {canDraw && <button className="btn sm" onClick={() => save('draw')}>{t('status.draw')}</button>}
+          {canOvertime && <button className="btn sm" onClick={() => save('overtime')}>{t('status.overtime')}</button>}
+          <button className="btn sm" onClick={() => other('walkover', m.homeId)}>{t('res.walkoverFor', { name: home })}</button>
+          <button className="btn sm" onClick={() => other('walkover', m.awayId)}>{t('res.walkoverFor', { name: away })}</button>
+          <button className="btn sm" onClick={() => other('interrupted')}>{t('res.interrupted')}</button>
+          <button className="btn sm" onClick={() => other('unfinished')}>{t('res.notFinished')}</button>
+          {done && <button className="btn sm quiet" onClick={() => other('scheduled')}>{t('res.reset')}</button>}
+        </div>
+      )}
+    </div>
   );
 }

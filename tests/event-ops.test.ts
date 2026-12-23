@@ -165,6 +165,10 @@ describe('venue scheduling', () => {
     });
     expect(detectConflicts([resolved], resources)).toEqual([]);
   });
+  it('gives no future slot to a match that is already played', () => {
+    const played = match('m1', 'p0', 'p1', { result: { ...match('x', 'p0', 'p1').result, status: 'played', homeScore: 1, awayScore: 0, winnerId: 'p0' } });
+    expect(suggestSlots([played, match('m2', 'p2', 'p3')], resources, { dayStart: at(9) }).map(s => s.matchId)).toEqual(['m2']);
+  });
   it('is deterministic: the same input gives the same plan', () => {
     const ms = [match('m2', 'p2', 'p3'), match('m1', 'p0', 'p1')];
     expect(suggestSlots(ms, resources, { dayStart: at(9) })).toEqual(suggestSlots(ms, resources, { dayStart: at(9) }));

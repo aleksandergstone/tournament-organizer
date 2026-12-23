@@ -1,5 +1,6 @@
+import { duelFormat, SAILING_MODES } from './sailing-modes';
 import { Group, Match, Participant, RuleSet } from './types';
-import { mkMatch, orderParticipants } from './pairings';
+import { mkMatch, nextPow2, orderParticipants } from './pairings';
 import { t, type Dict } from '../i18n';
 
 function tagRR(m: Match, groupId: string | null, kind: 'group' | 'league'): Match {
@@ -12,16 +13,21 @@ export function genRoundRobin(ps: Participant[], rules: RuleSet, groupId: string
   const ordered = orderParticipants(ps.filter(p => p.active), rules);
   if (ordered.length < 2) return [];
   const list: (Participant | null)[] = [...ordered];
-  if (list.length % 2 === 1) list.push(null);
+  // The missing opponent takes the fixed place, so everybody rests exactly once.
+  if (list.length % 2 === 1) list.unshift(null);
   const n = list.length;
   const rounds = n - 1;
   const arr = [...list];
   const out: Match[] = [];
+  const roundName = (no: number) => groupName ? `${groupName} ${t('round.r', { n: no })}` : t('round.n', { n: no });
   for (let r = 0; r < rounds; r++) {
     for (let i = 0; i < n / 2; i++) {
       const a = arr[i], b = arr[n - 1 - i];
-      const rn = groupName ? `${groupName} ${t('round.r', { n: r + 1 })}` : t('round.n', { n: r + 1 });
-      if (a && b) out.push(tagRR(mkMatch(r + 1, rn, r % 2 === 0 ? a.id : b.id, r % 2 === 0 ? b.id : a.id, groupId), groupId, groupId ? 'group' : 'league'));
+      const rn = roundName(r + 1);
+      // The fixed player alternates and the rest follow their place in the circle,
+      // so nobody hosts more than one match more than anyone else.
+      const home = i === 0 ? r % 2 === 0 : i % 2 === 1;
+      if (a && b) out.push(tagRR(mkMatch(r + 1, rn, home ? a.id : b.id, home ? b.id : a.id, groupId), groupId, groupId ? 'group' : 'league'));
       else out.push(tagRR(mkMatch(r + 1, rn, a ? a.id : null, b ? b.id : null, groupId), groupId, groupId ? 'group' : 'league'));
     }
     const last = arr.pop()!;
@@ -29,7 +35,7 @@ export function genRoundRobin(ps: Participant[], rules: RuleSet, groupId: string
   }
   if (rules.homeAway) {
     const second = out.filter(m => m.result.status !== 'bye').map(m =>
-      tagRR(mkMatch(m.round + rounds, (groupName ? groupName + ' ' : '') + t('round.r', { n: m.round + rounds }), m.awayId, m.homeId, groupId), groupId, groupId ? 'group' : 'league'));
+      tagRR(mkMatch(m.round + rounds, roundName(m.round + rounds), m.awayId, m.homeId, groupId), groupId, groupId ? 'group' : 'league'));
     out.push(...second);
   }
   return out;
@@ -127,8 +133,8 @@ export function pickQualifiers(
 }
 
 // Seed qualifiers into a single-elim KO bracket: order all group winners first
-// (by points/diff/scored), then runners-up, etc. — then pair top-vs-bottom
-// (1vN) so group winners cannot meet in round 1 when the field allows it.
+// (by points/diff/scored), then runners-up, etc. The result is best first; the
+// generator pairs top-vs-bottom, so group winners cannot meet in round 1.
 export function seedKnockout(picks: QualifierPick[], participants: Participant[]): Participant[] {
   const byId = new Map(participants.map(p => [p.id, p]));
   const rankOf = new Map(picks.map(q => [q.participantId, q.groupRank]));
@@ -141,11 +147,24 @@ export function seedKnockout(picks: QualifierPick[], participants: Participant[]
     (diffOf.get(b.id) ?? 0) - (diffOf.get(a.id) ?? 0) ||
     (a.seed ?? 9999) - (b.seed ?? 9999) ||
     a.name.localeCompare(b.name));
-  // interleave halves for 1vN: [1st, last, 2nd, last-1, ...]
-  const out: Participant[] = [];
-  let lo = 0, hi = arr.length - 1, flip = true;
-  while (lo <= hi) { out.push(flip ? arr[lo++] : arr[hi--]); flip = !flip; }
-  return out;
+  // The bracket pairs seed i with seed size+1-i. Where that is a rematch from the
+  // group stage, trade places with someone who finished in the same position.
+  const groupOf = new Map(picks.map(q => [q.participantId, q.fromGroupId]));
+  const sum = nextPow2(arr.length) - 1;
+  const clash = (i: number) => {
+    const j = sum - i;
+    return !!arr[i] && !!arr[j] && groupOf.get(arr[i].id) === groupOf.get(arr[j].id);
+  };
+  for (let i = arr.length - 1; i > sum / 2; i--) {
+    if (!clash(i)) continue;
+    for (let k = arr.length - 1; k >= 0; k--) {
+      if (k === i || rankOf.get(arr[k].id) !== rankOf.get(arr[i].id)) continue;
+      [arr[i], arr[k]] = [arr[k], arr[i]];
+      if (!clash(i) && !clash(k)) break;
+      [arr[i], arr[k]] = [arr[k], arr[i]];
+    }
+  }
+  return arr;
 }
 
 /** The dictionary key for a competition format, so callers can translate. */
@@ -156,9 +175,16 @@ export function formatKey(f: string): keyof Dict | null {
     'groups-knockout': 'format.groups-knockout', 'league': 'format.league',
     'team-match': 'format.team-match', 'individual-match': 'format.individual-match',
     'custom': 'format.custom',
+    'fleet-racing': 'format.fleet-racing', 'match-racing': 'format.match-racing', 'team-racing': 'format.team-racing',
+    'knockout': 'format.knockout', 'group-stage-finals': 'format.group-stage-finals', 'flighted-racing': 'format.flighted-racing',
+    'medal-race': 'format.medal-race', 'custom-regatta': 'format.custom-regatta',
   };
   return m[f] ?? null;
 }
+
+const POINT_TABLE_FORMATS: ReadonlySet<string> = new Set([
+  'round-robin', 'league', 'swiss', 'groups-knockout', 'team-match', 'individual-match', 'custom',
+]);
 
 /**
  * Does a points table mean anything in this format? A knockout bracket is won by
@@ -166,12 +192,18 @@ export function formatKey(f: string): keyof Dict | null {
  * formats get the final result instead.
  */
 export function hasPointTable(f: string): boolean {
-  return f === 'round-robin' || f === 'league' || f === 'swiss' || f === 'groups-knockout';
+  return POINT_TABLE_FORMATS.has(f);
 }
 
 /** Formats that end in a knockout bracket worth drawing. */
 export function hasBracket(f: string): boolean {
   return f === 'single-elimination' || f === 'double-elimination' || f === 'groups-knockout';
+}
+
+/** The mode's name as it was chosen: a regatta of duels runs on an ordinary draw under its own name. */
+export function describeEvent(tour: { format: string; discipline?: string | null }): string {
+  const own = tour.discipline === 'sailing' ? SAILING_MODES.find(m => duelFormat(m.format) === tour.format) : undefined;
+  return describeFormat(own?.format ?? tour.format);
 }
 
 export function describeFormat(f: string): string {

@@ -13,18 +13,23 @@ export interface PublishConfig {
   /** Shared secret from `wrangler secret put PUBLISH_SECRET`. */
   token: string;
   slug: string;
+  /** Proves this app created the page; see `publishOwnerKey`. */
+  ownerKey?: string;
 }
 
 function baseUrl(endpoint: string): string {
   return endpoint.trim().replace(/\/+$/, '');
 }
 
-async function send(url: string, token: string, body: unknown, method: 'POST', tolerate: number[] = []): Promise<void> {
+async function send(url: string, cfg: PublishConfig, body: unknown, tolerate: number[] = []): Promise<{ revision?: number; ignored?: string }> {
   let res: Response;
   try {
     res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json', 'x-publish-token': token },
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', 'x-publish-token': cfg.token,
+        ...(cfg.ownerKey ? { 'x-owner-key': cfg.ownerKey } : {}),
+      },
       body: JSON.stringify(body),
     });
   } catch {
@@ -34,7 +39,8 @@ async function send(url: string, token: string, body: unknown, method: 'POST', t
   }
   // Statuses the caller has decided are fine — e.g. a 404 while revoking, where
   // "the link is already gone" is the state being asked for, not a failure.
-  if (tolerate.includes(res.status)) return;
+  if (tolerate.includes(res.status)) return {};
+  if (res.status === 409) throw new PublishError('taken', url);
   if (res.status === 401 || res.status === 403) throw new PublishError('token', url);
   if (res.status === 422) throw new PublishError('rejected', url);
   // 503 is the site's own "I have no publish secret". That is a setup problem,
@@ -42,9 +48,10 @@ async function send(url: string, token: string, body: unknown, method: 'POST', t
   // that can never work.
   if (res.status === 503) throw new PublishError('unconfigured', url);
   if (!res.ok) throw new PublishError('http', url);
+  return await res.json().catch(() => ({})) as { revision?: number; ignored?: string };
 }
 
-export type PublishProblem = 'network' | 'token' | 'rejected' | 'http' | 'unconfigured';
+export type PublishProblem = 'taken' | 'network' | 'token' | 'rejected' | 'http' | 'unconfigured';
 
 export class PublishError extends Error {
   constructor(readonly problem: PublishProblem, readonly url: string) {
@@ -53,9 +60,20 @@ export class PublishError extends Error {
   }
 }
 
-/** Sends the snapshot. An older revision is ignored by the site, not an error. */
-export function publishSnapshot(cfg: PublishConfig, snapshot: Snapshot): Promise<void> {
-  return send(`${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/publish`, cfg.token, snapshot, 'POST');
+/**
+ * Sends the snapshot and returns the revision the site now holds.
+ *
+ * The site drops a revision it has already passed (this project was restored from
+ * a backup, or is open on a second computer). The organizer pressed publish here,
+ * so these results are the ones they mean: number them after the site's and resend.
+ */
+export async function publishSnapshot(cfg: PublishConfig, snapshot: Snapshot): Promise<number> {
+  const url = `${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/publish`;
+  const answer = await send(url, cfg, snapshot);
+  if (!answer.ignored || typeof answer.revision !== 'number') return snapshot.revision;
+  const revision = answer.revision + 1;
+  await send(url, cfg, { ...snapshot, revision });
+  return revision;
 }
 
 /**
@@ -64,10 +82,11 @@ export function publishSnapshot(cfg: PublishConfig, snapshot: Snapshot): Promise
  * A 404 answers "there is nothing to delete", which is the state this call
  * wanted: the link may already have been revoked from another machine, or the
  * site may have lost it. Reporting that as an error would leave the organizer
- * retrying a button that has nothing left to do.
+ * retrying a button that has nothing left to do. A 409 means the page at this
+ * address belongs to someone else, so there is nothing of ours to delete either.
  */
-export function revokePublished(cfg: PublishConfig): Promise<void> {
-  return send(`${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/revoke`, cfg.token, { slug: cfg.slug }, 'POST', [404]);
+export async function revokePublished(cfg: PublishConfig): Promise<void> {
+  await send(`${baseUrl(cfg.endpoint)}/api/${encodeURIComponent(cfg.slug)}/revoke`, cfg, { slug: cfg.slug }, [404, 409]);
 }
 
 /** Whether the site already holds this event, and at what revision. */

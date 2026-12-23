@@ -1,44 +1,29 @@
-import { AppSettings, AuditEntry, DEFAULT_SETTINGS, Group, Match, Participant, ProjectFile, Tournament, VenueResource, nowIso, uid, BoatClass, Boat, Flight, Race, SailingInstruction, NoticeOfRace, PublicDocument, SeriesStanding } from './types';
+import { slugify } from './publish-slug';
+import { AppSettings, AuditEntry, DEFAULT_SETTINGS, Group, Match, Participant, ProjectFile, Tournament, VenueResource, nowIso, uid } from './types';
+import { sailingPart, type Domain } from './model';
 import { migrateProject, sanitizeImport } from './validate';
 import { t } from '../i18n';
 import { recomputeBracket } from './recompute';
+import { matchCounts } from './display';
 
 export const CURRENT_VERSION = 1 as const;
 
 const FILE_EXT = '.top.json';
 
 export function fileNameFor(t: Pick<Tournament, 'name'>): string {
-  const safe = (t.name || 'tournament').toLowerCase().replace(/[^a-z0-9-_]+/gi, '-').slice(0, 60) || 'tournament';
-  return `${safe}${FILE_EXT}`;
+  return `${slugify(t.name).slice(0, 60) || 'tournament'}${FILE_EXT}`;
 }
 
 export function serializeProject(p: {
   tournament: Tournament; participants: Participant[]; groups: Group[]; matches: Match[];
   audit: AuditEntry[]; settings: AppSettings; resources?: VenueResource[];
-  // Sailing-specific data
-  boatClasses?: BoatClass[];
-  boats?: Boat[];
-  flights?: Flight[];
-  races?: Race[];
-  sailingInstructions?: SailingInstruction[];
-  noticeOfRace?: NoticeOfRace[];
-  publicDocuments?: PublicDocument[];
-  seriesStandings?: SeriesStanding[];
-}): string {
+} & Partial<Domain>): string {
   const file: ProjectFile = {
     version: 1, app: 'tournament-organizer',
     tournament: p.tournament, participants: p.participants, groups: p.groups,
     matches: p.matches, audit: p.audit, settings: { ...DEFAULT_SETTINGS, ...p.settings },
     resources: p.resources ?? [],
-    // Sailing-specific data
-    boatClasses: p.boatClasses,
-    boats: p.boats,
-    flights: p.flights,
-    races: p.races,
-    sailingInstructions: p.sailingInstructions,
-    noticeOfRace: p.noticeOfRace,
-    publicDocuments: p.publicDocuments,
-    seriesStandings: p.seriesStandings,
+    ...sailingPart(p),
   };
   return JSON.stringify(file, null, 2);
 }
@@ -78,8 +63,15 @@ export function log(audit: AuditEntry[], action: string, detail?: string): Audit
 // localStorage persistence (works in browser + Electron renderer; swap for SQLite later via same interface)
 const LS_KEY = 'to:projects';
 const LS_OPEN = 'to:last-open';
+const LS_PREFS = 'to:prefs';
 
-export interface StoredProjectMeta { id: string; name: string; updatedAt: string; format?: string; participantCount?: number; }
+/** Choices that belong to the person at the keyboard, not to one tournament. */
+export const PREFERENCES = ['autosave', 'confirmDestructive', 'theme', 'locale', 'publishToken'] as const;
+export type Preferences = Pick<AppSettings, typeof PREFERENCES[number]>;
+export const preferencesOf = (s: AppSettings): Preferences =>
+  Object.fromEntries(PREFERENCES.map(k => [k, s[k]])) as unknown as Preferences;
+
+export interface StoredProjectMeta { id: string; name: string; updatedAt: string; format?: string; discipline?: string | null; participantCount?: number; matches: number; played: number; published: boolean; archived: boolean; }
 
 // ---- Persistence adapters ----
 // StorageAdapter is the release seam: the app talks only to this interface.
@@ -104,7 +96,8 @@ export const store = {
   saveProject(file: ProjectFile): void {
     const all = store.loadAll();
     all[file.tournament.id] = file;
-    try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch { /* quota — export file instead */ }
+    // A full storage must reach the caller: "Saved" over lost results is the worst outcome.
+    localStorage.setItem(LS_KEY, JSON.stringify(all));
     try { localStorage.setItem(LS_OPEN, file.tournament.id); } catch { /* ignore */ }
   },
   loadAll(): Record<string, ProjectFile> {
@@ -123,14 +116,23 @@ export const store = {
     delete all[id];
     try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch { /* ignore */ }
   },
+  /** Before v1.9 these lived inside each project; the last one opened is the best guess. */
+  loadPrefs(): Partial<Preferences> {
+    try {
+      const own = localStorage.getItem(LS_PREFS);
+      if (own) return JSON.parse(own) as Partial<Preferences>;
+      const last = store.load(store.lastOpenId() ?? '');
+      return last?.settings ? preferencesOf({ ...DEFAULT_SETTINGS, ...last.settings }) : {};
+    } catch { return {}; }
+  },
+  savePrefs(s: AppSettings): void {
+    try { localStorage.setItem(LS_PREFS, JSON.stringify(preferencesOf(s))); } catch { /* a preference is not worth an error */ }
+  },
   lastOpenId(): string | null {
     try { return localStorage.getItem(LS_OPEN); } catch { return null; }
   },
   list(): StoredProjectMeta[] {
-    return Object.values(store.loadAll()).map(f => ({
-      id: f.tournament.id, name: f.tournament.name, updatedAt: f.tournament.updatedAt,
-      format: f.tournament.format, participantCount: f.participants.length,
-    })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return toStoredList(store.loadAll());
   },
 };
 
@@ -181,10 +183,17 @@ export function createFileAdapter(opts: {
 }
 
 export function toStoredList(all: Record<string, ProjectFile>): StoredProjectMeta[] {
-  return Object.values(all).map(f => ({
-    id: f.tournament.id, name: f.tournament.name, updatedAt: f.tournament.updatedAt,
-    format: f.tournament.format, participantCount: f.participants.length,
-  })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return Object.values(all).map(f => {
+    const counts = matchCounts(f.matches);
+    const races = (f.races ?? []).filter(r => r.status !== 'cancelled');
+    return {
+      id: f.tournament.id, name: f.tournament.name, updatedAt: f.tournament.updatedAt,
+      format: f.tournament.format, discipline: f.tournament.discipline, participantCount: f.boats?.length || f.participants.length,
+      matches: counts.total + races.length,
+      played: counts.played + races.filter(r => r.status === 'finished').length,
+      published: f.settings?.publishEnabled === true, archived: f.tournament.archived === true,
+    };
+  }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function adapterSnapshot(adapter: StorageAdapter): Record<string, ProjectFile> | Promise<Record<string, ProjectFile>> {

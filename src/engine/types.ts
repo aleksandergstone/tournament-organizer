@@ -138,6 +138,8 @@ export interface RuleSet {
   minRacesForSeries?: number;
   /** Whether to use flights (fleet splitting) */
   useFlights?: boolean;
+  /** Groups keep their boats for the whole series; otherwise they are mixed for every race. */
+  fixedGroups?: boolean;
   /** Fleet assignment method */
   fleetAssignment?: 'random' | 'seeded' | 'qualifying';
   /** Time limit for first boat (minutes) */
@@ -826,6 +828,8 @@ export interface AppSettings {
    * sharing screen, because it is not something an organizer chooses per event.
    */
   publishToken?: string;
+  /** Random per tournament. The site lets only its holder change or delete the page. */
+  publishOwnerKey?: string;
   publishVisibility?: 'unlisted' | 'public';
   /**
    * The slug the live link was created with, pinned at activation.

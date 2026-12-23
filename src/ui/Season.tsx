@@ -9,7 +9,7 @@ import { ProjectFile, uid } from '../engine/types';
 import { disk } from '../engine/storage';
 import { buildSeason, seasonsIn, seasonOf, SEASON_POINTS } from '../engine/season';
 import { Alert, Empty, Field, Page, Panel } from './kit';
-import { useT } from '../i18n';
+import { useT, num } from '../i18n';
 
 export default function Season() {
   const t = useT();
@@ -97,7 +97,7 @@ export default function Season() {
                     <td className="rank num">{r.rank}</td>
                     <td className="name">{r.name}</td>
                     <td className="num">{r.events}</td>
-                    <td className="num"><b>{r.points}</b></td>
+                    <td className="num"><b>{num(r.points)}</b></td>
                   </tr>
                 ))}
               </tbody>

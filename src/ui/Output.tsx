@@ -5,19 +5,20 @@
 // to the printer, so what an organizer sees is what comes out of the printer.
 import { useMemo, useState } from 'react';
 import { useApp } from '../state/store';
-import { REPORT_KINDS, ReportKind, buildReport, reportToCsv } from '../engine/output';
+import { REGATTA_DOCS, REPORT_KINDS, ReportKind, buildReport, reportToCsv } from '../engine/output';
 import { hasBracket, hasPointTable } from '../engine/generate';
 import { renderReportHtml, reportFileName } from '../engine/pdf';
-import { Branding, normalizeBranding } from '../engine/branding';
+import { hasRegulation, normalizeBranding } from '../engine/branding';
 import { desktop } from '../engine/desktop';
 import { fileNameFor, serializeProject } from '../engine/storage';
 import { nowIso } from '../engine/types';
 import { Collapse, Alert, Empty, Page, Panel, Toolbar } from './kit';
-import { useT } from '../i18n';
+import { isFleetRegatta } from '../engine/sailing-modes';
+import { useT, type Dict } from '../i18n';
 
 export default function Output() {
   const tr = useT();
-  const { domain, update, settings } = useApp();
+  const { domain, projectFile } = useApp();
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const t = domain.tournament;
@@ -30,15 +31,18 @@ export default function Output() {
   //  - drabinka → tylko drabinka, mecze, terminarz (bez tabeli i grup)
   //  - tabela/punkty → tylko tabela, mecze, terminarz (bez drabinki)
   //  - grupy → tylko gdy turniej faktycznie ma grupy
+  const fleet = isFleetRegatta(t.format);
   const visibleKinds = useMemo(() => {
+    const rules: ReportKind[] = hasRegulation(normalizeBranding(t.branding)) ? ['regulation'] : [];
+    if (fleet) return ['standings', 'matches', 'groups', ...rules] as ReportKind[];
     const out: ReportKind[] = [];
     if (points) out.push('standings');
     if (hasBkt) out.push('bracket');
     out.push('matches');
     out.push('schedule');
     if (domain.groups.length > 0) out.push('groups');
-    return out;
-  }, [points, hasBkt, domain.groups.length]);
+    return [...out, ...rules];
+  }, [fleet, points, hasBkt, domain.groups.length, t.branding]);
 
   // Domyślnie wybieramy pierwszy widoczny dokument.
   const [kind, setKind] = useState<ReportKind>(() => visibleKinds.length > 0 ? visibleKinds[0] : 'standings');
@@ -46,10 +50,11 @@ export default function Output() {
   const report = useMemo(() => buildReport({
     tournament: t, participants: domain.participants, groups: domain.groups,
     matches: domain.matches, resources: domain.resources,
-    branding: t.branding, generatedAt: nowIso(),
+    branding: t.branding, generatedAt: nowIso(), regatta: fleet ? domain : undefined,
   }, kind), [t, domain, kind]);
   const html = useMemo(() => renderReportHtml(report), [report]);
-  const hasData = domain.matches.length > 0;
+  const hasData = domain.matches.length > 0 || (domain.races ?? []).length > 0 || visibleKinds.includes('regulation');
+  const names = fleet ? REGATTA_DOCS : {};
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setMsg(null);
@@ -72,10 +77,10 @@ export default function Output() {
     setMsg({ kind: 'ok', text: p ? tr('out.csvSaved', { path: p }) : tr('out.cancelled') });
   });
   const saveProject = () => run(async () => {
-    const text = serializeProject({
-      tournament: t, participants: domain.participants, groups: domain.groups,
-      matches: domain.matches, audit: domain.audit, resources: domain.resources ?? [], settings,
-    });
+    // The keys to the public page stay on this computer; the file may be handed on.
+    const { settings, ...project } = projectFile();
+    const { publishToken: _token, ...shared } = settings;
+    const text = serializeProject({ ...project, settings: shared });
     const p = await desktop.saveText(fileNameFor(t), text);
     setMsg({ kind: 'ok', text: p ? tr('out.projectSaved', { path: p }) : tr('out.cancelledSafe') });
   });
@@ -100,8 +105,8 @@ export default function Output() {
             {REPORT_KINDS.filter(k => visibleKinds.includes(k.kind)).map(k => (
               <button key={k.kind} role="tab" type="button" aria-selected={kind === k.kind}
                 className={'variant' + (kind === k.kind ? ' on' : '')} onClick={() => setKind(k.kind)}>
-                <strong>{tr(k.label)}</strong>
-                <span>{tr(k.hint)}</span>
+                <strong>{tr(names[k.kind]?.[0] ?? k.label)}</strong>
+                <span>{tr(names[k.kind]?.[1] ?? k.hint)}</span>
               </button>
             ))}
           </div>

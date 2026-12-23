@@ -1,80 +1,40 @@
 // Settings — grouped by how often the organizer touches them.
 // Everything here is optional; the app works with the defaults.
-import React, { useEffect, useState } from 'react';
 import { useApp } from '../state/store';
-import { Branding, DEFAULT_BRANDING, normalizeBranding, isHexColor } from '../engine/branding';
 import { describeEdition as editionOf } from '../engine/features';
 import { APP_NAME, APP_VERSION } from '../version';
 import { LOCALES, LOCALE_NAMES, resolveLocale, useT } from '../i18n';
 import type { LocalePreference } from '../i18n';
-import { Collapse, Field, Page, Panel, Segmented, Switch } from './kit';
+import { Collapse, Page, Panel, Segmented, Switch } from './kit';
 import SyncPanel from './SyncPanel';
 import SupportBanner, { ResetSupportButton } from './SupportBanner';
 
 
 
 export default function Settings() {
-  const { domain, update, settings, setSettings, go } = useApp();
+  const { settings, setSettings } = useApp();
   const t = useT();
   const pref: LocalePreference = settings.locale ?? 'system';
   const effective = resolveLocale(pref);
-  const [draft, setDraft] = useState<Branding | null>(null);
-  const trn = domain.tournament;
-  useEffect(() => { setDraft(null); }, [trn.branding]);
-  const b = normalizeBranding({ ...trn.branding, ...(draft ?? {}) });
-  const set = <K extends keyof Branding>(key: K, value: Branding[K]) => {
-    setDraft(d => ({ ...(d ?? {} as Branding), [key]: value } as Branding));
-  };
-
   return (
     <Page title={t('settings.title')} sub={t('settings.sub')}>
       <Panel title={t('settings.appearance')}>
-        <div className="row">
-          <span className="f-label" id="theme-label" style={{ minWidth: 70 }}>{t('settings.theme')}</span>
+        <div className="setting">
+          <div><b>{t('language.title')}</b><p className="f-hint">{pref === 'system' ? t('language.systemHint') : t('language.sub')}</p></div>
+          <select value={pref} aria-label={t('language.title')}
+            onChange={e => setSettings({ ...settings, locale: e.target.value as LocalePreference })}>
+            <option value="system">{t('language.system')} ({LOCALE_NAMES[resolveLocale('system')]})</option>
+            {LOCALES.map(l => <option key={l} value={l}>{LOCALE_NAMES[l]}</option>)}
+          </select>
+        </div>
+        <div className="setting">
+          <div><b>{t('settings.theme')}</b><p className="f-hint">{t('settings.themeHint')}</p></div>
           <Segmented
             value={settings.theme}
             onChange={v => setSettings({ ...settings, theme: v })}
             options={[{ id: 'light' as const, label: t('settings.light') }, { id: 'dark' as const, label: t('settings.dark') }]}
             label={t('settings.theme')}
           />
-          <span className="muted">{t('settings.themeHint')}</span>
-        </div>
-        <div className="row" style={{ marginTop: 12 }}>
-          <span className="f-label" id="lang-label" style={{ minWidth: 70 }}>{t('language.title')}</span>
-          <Segmented
-            value={pref}
-            onChange={v => setSettings({ ...settings, locale: v })}
-            options={[
-              { id: 'system' as const, label: t('language.system') },
-              ...LOCALES.map(l => ({ id: l as LocalePreference, label: LOCALE_NAMES[l] })),
-            ]}
-            label={t('language.title')}
-          />
-          <span className="muted">{pref === 'system' ? t('language.systemHint') : t('language.sub')}</span>
-        </div>
-        <p className="table-note">{t('language.restart')} ({LOCALE_NAMES[effective]})</p>
-      </Panel>
-
-      <Panel title={t('settings.accents')} sub={t('settings.accentsHint')}>
-        <div className="row" style={{ gap: 16 }}>
-          <Field label={t('brand.accent1')} hint={t('brand.accent1Hint')}>
-            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-              <input type="color" className="color-input" aria-label={t('brand.accent1')}
-                value={isHexColor(b.accent1) ? b.accent1 : DEFAULT_BRANDING.accent1}
-                onChange={e => set('accent1', e.target.value)} />
-              <input className="hex-input" value={b.accent1} aria-label="Accent 1 hex value"
-                onChange={e => set('accent1', e.target.value)} />
-            </div>
-          </Field>
-          <Field label={t('brand.accent2')} hint={t('brand.accent2Hint')}>
-            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-              <input type="color" className="color-input" aria-label={t('brand.accent2')}
-                value={isHexColor(b.accent2) ? b.accent2 : DEFAULT_BRANDING.accent2}
-                onChange={e => set('accent2', e.target.value)} />
-              <input className="hex-input" value={b.accent2} aria-label="Accent 2 hex value"
-                onChange={e => set('accent2', e.target.value)} />
-            </div>
-          </Field>
         </div>
       </Panel>
 
@@ -104,12 +64,6 @@ export default function Settings() {
           <SyncPanel />
         </Panel>
       </Collapse>
-
-      <div className="row" style={{ marginTop: 12 }}>
-        <button className="btn primary" onClick={() => { update(d => ({ ...d, tournament: { ...d.tournament, branding: normalizeBranding(b) } }), 'branding.updated'); }}>
-          {t('personalize.apply')}
-        </button>
-      </div>
 
       <Collapse title={t('settings.about')} sub={t('settings.aboutNote', { action: t('settings.aboutAction') })}>
         <Panel>

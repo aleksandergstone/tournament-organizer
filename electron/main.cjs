@@ -174,9 +174,9 @@ ipcMain.handle('file:save', async (_e, filename, text) => {
   try {
     const r = await dialog.showSaveDialog({
       defaultPath: filename,
+      // The first filter decides the file type Windows preselects.
       filters: [
-        { name: 'Tournament project', extensions: ['top.json', 'json'] },
-        { name: 'CSV', extensions: ['csv'] },
+        /\.csv$/i.test(filename) ? { name: 'CSV', extensions: ['csv'] } : { name: 'Tournament project', extensions: ['top.json', 'json'] },
         { name: 'All files', extensions: ['*'] },
       ],
     });
@@ -190,7 +190,7 @@ ipcMain.handle('file:save', async (_e, filename, text) => {
 
 // PDF generation: a self-contained HTML document → a real PDF file. A4 with the
 // document's own page CSS, plus a running footer with the document title and
-// "Page X of Y". The save dialog is shown first so a cancel costs no work, and
+// "X / Y" (no words: the document can be in any language). The save dialog is shown first so a cancel costs no work, and
 // the offscreen window is always destroyed, even when printing fails.
 const PDF_OPTIONS = {
   printBackground: true, pageSize: 'A4', preferCSSPageSize: true,
@@ -199,7 +199,7 @@ const PDF_OPTIONS = {
   footerTemplate: '<div style="width:100%;font-size:8px;color:#6b7280;padding:0 12mm;'
     + 'font-family:Segoe UI,Arial,sans-serif;display:flex;justify-content:space-between;">'
     + '<span class="title"></span>'
-    + '<span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>',
+    + '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>',
 };
 
 ipcMain.handle('file:save-pdf', async (_e, filename, html) => {
@@ -245,7 +245,7 @@ ipcMain.handle('file:print', async (_e, html) => {
     await w.loadFile(tmp);
     return await new Promise((resolve) => {
       w.webContents.print({ silent: false, printBackground: true }, (ok, reason) => {
-        if (!ok && reason && reason !== 'cancelled') resolve({ error: `Printing was cancelled: ${reason}` });
+        if (!ok && reason && !/cancel/i.test(reason)) resolve({ error: `Could not print: ${reason}` });
         else resolve({ ok: true });
       });
     });
@@ -334,10 +334,11 @@ function startHost() {
       sendJson(res, 500, { error: 'Host error.' });
     }
   });
-  lanServer.on('error', (e) => { lanServer = null; stopBeacon(); console.error('LAN host failed:', e.message); });
-  lanServer.listen(SYNC_PORT, '0.0.0.0');
-  startBeacon();
-  return lanInfo();
+  // Answer only once the port is really open: a taken port must not look shared.
+  return new Promise((resolve) => {
+    lanServer.on('error', (e) => { lanServer = null; stopBeacon(); resolve({ error: `Could not start sharing: ${e.message}` }); });
+    lanServer.listen(SYNC_PORT, '0.0.0.0', () => { startBeacon(); resolve(lanInfo()); });
+  });
 }
 function stopHost() {
   stopBeacon();

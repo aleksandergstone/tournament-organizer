@@ -9,7 +9,7 @@
 // This module touches the DOM, so it is deliberately separate from the engine: the
 // engine stays pure and testable, and this is called by the screen that publishes.
 
-/** The largest logo worth sending: a square mark fits every place it is shown. */
+/** The largest logo worth sending: its longer side, in pixels. */
 export const PUBLISH_LOGO_PX = 256;
 
 /** Over this, the payload is no longer worth a logo. */
@@ -27,19 +27,21 @@ export async function logoForPublish(dataUrl: string | null | undefined): Promis
   if (dataUrl.length <= PUBLISH_LOGO_MAX_BYTES) return dataUrl;
   try {
     const image = await load(dataUrl);
-    const side = Math.min(PUBLISH_LOGO_PX, image.width, image.height) || PUBLISH_LOGO_PX;
-    const canvas = document.createElement('canvas');
-    canvas.width = side;
-    canvas.height = side;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    // White behind the mark: a transparent PNG on a dark page reads as a black box.
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, side, side);
-    ctx.drawImage(image, 0, 0, side, side);
-    for (const quality of [0.92, 0.8, 0.65]) {
-      const out = canvas.toDataURL('image/png', quality);
-      if (out.length <= PUBLISH_LOGO_MAX_BYTES) return out;
+    for (const max of [PUBLISH_LOGO_PX, PUBLISH_LOGO_PX / 2]) {
+      const scale = Math.min(1, max / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      // White behind the mark: a transparent PNG on a dark page reads as a black box.
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      // A photograph is far too big as a PNG, so it goes as a JPEG.
+      for (const out of [canvas.toDataURL('image/png'), canvas.toDataURL('image/jpeg', 0.85)]) {
+        if (out.length <= PUBLISH_LOGO_MAX_BYTES) return out;
+      }
     }
     return null;
   } catch {

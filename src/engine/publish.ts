@@ -10,12 +10,17 @@
 //    organizer does not already print on the match sheet.
 
 import { computeStandings } from './standings';
-import { describeFormat, hasBracket } from './generate';
-import { buildBracketTree } from './bracket-view';
-import type { BracketTree, PlacedNode } from './bracket-view';
-import { brandingOf, DEFAULT_BRANDING, isHexColor } from './branding';
+import { describeEvent, hasBracket, hasPointTable } from './generate';
+import { bracketParts, buildBracketTree } from './bracket-view';
+import { matchCounts } from './display';
+import type { BracketLink, PlacedNode } from './bracket-view';
+import { brandingOf, DEFAULT_BRANDING, hasRegulation, isHexColor } from './branding';
+import { safeHtml } from './html';
 import type { Group, Match, Participant, Tournament, VenueResource } from './types';
 import { disciplineOf, matchLabel, participantLabel, venueLabel } from './discipline';
+import type { Domain } from './model';
+import { boatLabel, raceName } from './regatta';
+import { cellString, regattaSections, type ReportKind } from './output';
 import { getLocale, t } from '../i18n';
 
 export type PublishVisibility = 'private' | 'unlisted' | 'public';
@@ -36,6 +41,7 @@ export interface Snapshot {
     format: string;
     formatLabel: string;
     sport: string;
+    discipline: string;
     disciplineLabel: string;
     dateStart: string | null;
     dateEnd: string | null;
@@ -44,6 +50,8 @@ export interface Snapshot {
     organizer: string | null;
     /** A small, publishable logo. Omitted rather than invented — see buildSnapshot. */
     logoUrl?: string | null;
+    /** The zone of this device: start times travel in UTC and mean the clock at the venue. */
+    timeZone?: string;
     /** The organizer's own language, so the public page can speak it. */
     locale?: string;
     /** What the organizer put in Branding, published so the page looks like theirs. */
@@ -53,7 +61,10 @@ export interface Snapshot {
       edition?: string;
       note?: string;
       accent?: string;
+      accent2?: string;
     } | null;
+    /** The rules of the event, as safe HTML. */
+    regulation?: { title: string; body: string } | null;
   };
   terms: { match: string; participant: string; place: string; score: string };
   counts: { participants: number; matches: number; played: number; open: number };
@@ -63,18 +74,17 @@ export interface Snapshot {
   matches: {
     id: string; round: number; roundName: string; groupId: string | null;
     homeId: string | null; awayId: string | null; homeName: string; awayName: string;
-    homeScore: number | null; awayScore: number | null; status: string;
+    homeScore: number | null; awayScore: number | null; winnerId: string | null; status: string;
     scheduledAt: string | null; venue: string | null; durationMin: number | null;
   }[];
-  /** The drawn bracket — same geometry as the desktop app's BracketCanvas. Null when no bracket. */
-  bracket: { nodes: PlacedNode[]; links: { from: string; to: string; slot: 0 | 1 }[]; rounds: { round: number; name: string }[]; width: number; height: number; champion: { matchId: string; name: string } | null } | null;
+  /** The drawn bracket, in the parts it is read as. Empty when the format has none. */
+  brackets: { title: string; nodes: PlacedNode[]; links: BracketLink[]; rounds: { round: number; name: string }[]; width: number; height: number }[];
+  /** Fleet races: finished tables, because there are no matches to publish. */
+  regatta: { standings: PublicTable[]; results: PublicTable[]; next: string | null; note: string } | null;
 }
 
-/** A match is finished when the engine says so, not when a score happens to exist. */
-const FINISHED = new Set(['played', 'draw', 'walkover', 'overtime']);
+export interface PublicTable { title: string; columns: { label: string; right?: boolean }[]; rows: string[][] }
 
-/** Formats whose ranking comes from a table rather than from a bracket. */
-const TABLE_FORMATS = new Set(['round-robin', 'league', 'swiss', 'groups-knockout']);
 
 /**
  * The organizer's own wording, ready to travel.
@@ -85,10 +95,10 @@ const TABLE_FORMATS = new Set(['round-robin', 'league', 'swiss', 'groups-knockou
  * the caller instead.
  */
 function publishableBranding(raw: Tournament['branding']): {
-  title?: string; subtitle?: string; edition?: string; note?: string; accent?: string; accent1?: string;
+  title?: string; subtitle?: string; edition?: string; note?: string; accent?: string; accent2?: string;
 } | null {
   const b = brandingOf({ name: '', branding: raw });
-  const out: { title?: string; subtitle?: string; edition?: string; note?: string; accent?: string; accent1?: string } = {};
+  const out: { title?: string; subtitle?: string; edition?: string; note?: string; accent?: string; accent2?: string } = {};
   const put = (key: 'title' | 'subtitle' | 'edition' | 'note', value: string) => {
     if (value.trim()) out[key] = value.trim();
   };
@@ -99,7 +109,8 @@ function publishableBranding(raw: Tournament['branding']): {
   // Only an accent the organizer actually chose. The default colour is the app's
   // own, and publishing it to everybody would put a mark on the page of an event
   // that never asked for one.
-  if (isHexColor(b.accent1) && b.accent1 !== DEFAULT_BRANDING.accent1) out.accent1 = b.accent1;
+  if (isHexColor(b.accent1) && b.accent1 !== DEFAULT_BRANDING.accent1) out.accent = b.accent1;
+  if (isHexColor(b.accent2) && b.accent2 !== DEFAULT_BRANDING.accent2) out.accent2 = b.accent2;
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -109,6 +120,8 @@ export interface BuildInput {
   matches: Match[];
   groups?: Group[];
   resources?: VenueResource[];
+  /** The whole project, for a fleet regatta only. */
+  regatta?: Domain;
   slug: string;
   visibility: PublishVisibility;
   revision: number;
@@ -140,15 +153,47 @@ function publicDescription(text: string): string {
   return `${(lastSpace > 200 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
+/** Pictures are dropped from a very heavy text: the site stores a limited amount per event. */
+function publicRegulation(raw: Tournament['branding']): { title: string; body: string } | null {
+  const b = brandingOf({ name: '', branding: raw });
+  if (!hasRegulation(b)) return null;
+  const html = safeHtml(b.regulation.body);
+  const body = html.length > 600_000 ? html.replace(/<img[^>]*>/gi, '') : html;
+  return { title: b.regulation.title || t('doc.regulation'), body: body.slice(0, 600_000) };
+}
+
+function regattaTables(d: Domain, kind: ReportKind): PublicTable[] {
+  return regattaSections(d, kind).map(s => ({
+    title: s.title,
+    columns: (s.columns ?? []).map(c => (c.align === 'right' ? { label: c.label, right: true } : { label: c.label })),
+    rows: (s.rows ?? []).map(r => r.map(cellString)),
+  }));
+}
+
 export function buildSnapshot(input: BuildInput): Snapshot {
   const { tournament, participants, matches, groups = [], resources = [] } = input;
   const names = new Map(participants.map(p => [p.id, p.name]));
   const resourceName = new Map(resources.map(r => [r.id, r.name]));
-  const played = matches.filter(m => FINISHED.has(m.result.status)).length;
+  const fleet = input.regatta;
+  const boats = fleet?.boats ?? [];
+  const races = (fleet?.races ?? []).filter(r => r.status !== 'cancelled');
+  const sailed = races.filter(r => r.status === 'finished').length;
+  const nextRace = races.find(r => r.status !== 'finished');
+  const counts = fleet
+    ? { total: races.length, played: sailed, open: races.length - sailed }
+    : matchCounts(matches);
+  // Swiss rounds are paired one at a time. Without the rounds still to come, the
+  // page would call the event finished after every round.
+  if (tournament.format === 'swiss' && matches.length > 0) {
+    const left = (tournament.rules.swissRounds ?? 5) - Math.max(...matches.map(m => m.round));
+    const more = Math.max(0, left) * Math.floor(participants.filter(p => p.active).length / 2);
+    counts.total += more;
+    counts.open += more;
+  }
 
   // A format with no table publishes `standings: null`, and the site then hides
   // the standings page entirely rather than showing an empty one.
-  const table = TABLE_FORMATS.has(tournament.format)
+  const table = hasPointTable(tournament.format)
     ? computeStandings(participants, matches, tournament.rules)
     : null;
 
@@ -162,10 +207,12 @@ export function buildSnapshot(input: BuildInput): Snapshot {
     publishedAt: new Date().toISOString(),
     revision: input.revision,
     event: {
-      name: tournament.name || t('app.untitled'),
+      // The title from Branding is the event's name everywhere outside the app.
+      name: brandingOf(tournament).eventTitle || t('app.untitled'),
       format: tournament.format,
-      formatLabel: describeFormat(tournament.format),
+      formatLabel: describeEvent(tournament),
       sport: tournament.sport,
+      discipline: disciplineOf(tournament).id,
       disciplineLabel: (() => {
         const d = disciplineOf(tournament);
         return d.id === 'generic' ? '' : t(d.label);
@@ -182,7 +229,9 @@ export function buildSnapshot(input: BuildInput): Snapshot {
       // The language the organizer works in. The site writes its own sentences in
       // it, which is why a Polish organizer's page is not half-translated.
       locale: getLocale(),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       branding: publishableBranding(tournament.branding),
+      regulation: publicRegulation(tournament.branding),
     },
     // The vocabulary is resolved here, in the organizer's language, and the site
     // renders it verbatim. That is what keeps a regatta page saying "Race".
@@ -193,12 +242,12 @@ export function buildSnapshot(input: BuildInput): Snapshot {
       score: t('common.score'),
     },
     counts: {
-      participants: participants.length,
-      matches: matches.length,
-      played,
-      open: matches.length - played,
+      participants: fleet ? boats.filter(b => b.active).length : participants.length,
+      matches: counts.total,
+      played: counts.played,
+      open: counts.open,
     },
-    participants: participants.map(p => ({
+    participants: fleet ? boats.map(b => ({ id: b.id, name: boatLabel(b), seed: null, active: b.active })) : participants.map(p => ({
       id: p.id, name: p.name, seed: p.seed ?? null, active: p.active,
     })),
     standings: table
@@ -227,30 +276,24 @@ export function buildSnapshot(input: BuildInput): Snapshot {
       awayName: m.awayId ? names.get(m.awayId) ?? '' : '',
       homeScore: m.result.homeScore,
       awayScore: m.result.awayScore,
+      winnerId: m.result.walkoverWinnerId ?? m.result.winnerId,
       status: m.result.status,
       scheduledAt: m.scheduledAt ?? null,
       venue: venueOf(m),
       durationMin: m.durationMin ?? null,
     })),
-    /** The drawn bracket — same tree the app draws on screen and in documents. */
-    bracket: hasBracket(tournament.format) && matches.length > 0
-      ? (() => {
-          const koMs = matches.filter(m => !m.groupId);
-          const tree = buildBracketTree(koMs, id => id ? names.get(id) ?? '—' : '—', {
-            emptyLabel: '—',
-            byeLabel: '—',
-            roundName: n => String(n),
-          });
-          return {
-            nodes: tree.nodes,
-            links: tree.links,
-            rounds: tree.rounds,
-            width: tree.width,
-            height: tree.height,
-            champion: tree.champion ? { matchId: tree.champion.matchId, name: tree.champion.name } : null,
-          };
-        })()
-      : null,
+    brackets: hasBracket(tournament.format) ? bracketParts(matches).map(p => {
+      const { nodes, links, rounds, width, height } = buildBracketTree(p.matches, id => (id ? names.get(id) ?? '—' : '—'), {
+        emptyLabel: '—', byeLabel: t('status.bye'), roundName: n => t('round.n', { n }),
+      });
+      return { title: t(`bracket.${p.key}`), nodes, links, rounds, width, height };
+    }) : [],
+    regatta: fleet ? {
+      standings: regattaTables(fleet, 'standings'),
+      results: regattaTables(fleet, 'matches'),
+      next: nextRace ? raceName(fleet, nextRace) : null,
+      note: t('sail.legend'),
+    } : null,
   };
 }
 

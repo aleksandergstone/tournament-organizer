@@ -10,12 +10,13 @@ import {
   specFor, fieldRule, fieldEffect, groupPlan, inertFields, stagePlan, manualSteps, previewWarning, labelOfField,
   type PickerGroup, type SettingGroup, type StructurePreview,
   type FieldRule, type ScoreEffect, type SettingStatus, type ModeSpec,
+  PREVIEW_SAMPLE,
 } from '../engine/mode-info';
 import { presetsFor, activePresetId, type Preset } from '../engine/presets';
 import { isSailingFormat } from '../engine/sailing-modes';
 import { CUSTOM_STAGES, GENERATED_CUSTOM_STAGES, type CustomStage, type DrawResolution, type RuleSet, type TiebreakKey, type ValidationIssueLike } from '../engine/types';
 import { describeFormat } from '../engine/generate';
-import { Field, Panel, Switch, Alert, Collapse } from './kit';
+import { Field, Panel, Switch, Alert, Collapse, NumberInput } from './kit';
 import { useT, type Dict } from '../i18n';
 
 type Key = keyof Dict & string;
@@ -23,7 +24,7 @@ type Patch = (p: Partial<RuleSet>) => void;
 
 const GROUP_TITLE: Record<SettingGroup, Key> = {
   scoring: 'rules.scoring',
-  sets: 'mode.why.matchLength',
+  sets: 'common.duration',
   draws: 'mode.sum.draws',
   tiebreak: 'rules.tiebreak',
   seeding: 'rules.seeding',
@@ -47,7 +48,6 @@ const GROUP_TITLE: Record<SettingGroup, Key> = {
 const RESOLUTIONS: readonly DrawResolution[] = ['overtime', 'replay', 'penalty', 'tiebreak'];
 const ALL_TIEBREAKS: readonly TiebreakKey[] = ['points', 'wins', 'diff', 'scored', 'buchholz', 'seed', 'name'];
 
-/**
 /**
  * The warning a setup screen must show before creation: a plan it cannot count
  * is a plan the organizer should not save blind.
@@ -141,7 +141,7 @@ export function ModeRules({ format, rules, count }: {
             {spec.stages.map((s, i) => (
               <li key={String(s.key)}>
                 <b>{i + 1}. {t(s.key)}</b>
-                <span className="f-hint">{t(s.produces)} â€” {t(s.flow)}</span>
+                <span className="f-hint">{t(s.produces)} — {t(s.flow)}</span>
               </li>
             ))}
           </ol>
@@ -219,10 +219,6 @@ export function ModePicker({ value, onChange, excludeSailing = false }: {
               >
                 <span className="mode-card-name">{t(`format.${m.format}` as Key)}</span>
                 <span className="mode-card-meaning">{t(m.meaning)}</span>
-                <span className={`rule-tag st-${specFor(m.format).points.status}`}>
-                  {t(specFor(m.format).points.status === 'reporting' ? 'mode.status.reporting' : 'mode.status.required')}
-                  <span className="rule-tag-affects">{t(specFor(m.format).points.why)}</span>
-                </span>
               </button>
             ))}
           </div>
@@ -235,7 +231,7 @@ export function ModePicker({ value, onChange, excludeSailing = false }: {
 /**
  * Everything the organizer needs before committing to a mode: the plain reading,
  * a checkable example, what it suits, what it does not do, and the six facts that
- * make the format unambiguous â€” points, draws, group size, who goes forward, and
+ * make the format unambiguous — points, draws, group size, who goes forward, and
  * what the structure contains.
  */
 export function ModeExplainer({ format, rules, count }: {
@@ -253,7 +249,6 @@ export function ModeExplainer({ format, rules, count }: {
     <Collapse
       title={t('mode.describeTitle')}
       sub={t('mode.describeSub')}
-      className="mode-describe"
     >
       <div className="mode-explain">
         <p className="mode-explain-meaning">{t(m.meaning)}</p>
@@ -298,13 +293,13 @@ const LEVEL_KEY: Record<Preset['level'], Key> = {
 /**
  * Preset cards for the chosen mode. Each one says what it does, why you would
  * pick it over its neighbours, how many participants it fits and what it will
- * generate â€” the four questions that decide a preset. Applying one fills in the
+ * generate — the four questions that decide a preset. Applying one fills in the
  * settings that matter for this mode and leaves everything else alone.
  *
  * When a discipline is chosen it narrows the list to the ways *this sport* is
  * normally played. Those templates may imply a different format, so a card that
  * switches format says so rather than changing the event behind the organizer's
- * back. With no discipline â€” or a neutral one â€” this is exactly the old list.
+ * back. With no discipline — or a neutral one — this is exactly the old list.
  */
 export function PresetPicker({ format, rules, onApply }: {
   format: string;
@@ -329,14 +324,9 @@ export function PresetPicker({ format, rules, onApply }: {
               {t('preset.switchesFormat', { format: describeFormat(p.format) })}
             </p>
           ) : null}
-          <dl className="preset-list">
-            <div><dt>{t('mode.presetWhat')}</dt><dd>{t(p.what)}</dd></div>
-            <div><dt>{t('mode.presetWhy')}</dt><dd>{t(p.why)}</dd></div>
-            <div><dt>{t('mode.presetFits')}</dt><dd>{t(p.fits)}</dd></div>
-            <div><dt>{t('mode.presetGenerates')}</dt><dd>{t(p.generates)}</dd></div>
-            <div><dt>{t('mode.presetMatters')}</dt><dd>{t(p.matters)}</dd></div>
-          </dl>
-          <button type="button" className="btn" onClick={() => onApply(p)}>{t('preset.apply')}</button>
+          <p className="preset-what">{t(p.what)}</p>
+          <p className="f-hint">{t(p.fits)}</p>
+          <button type="button" className="btn sm" disabled={active === p.id} onClick={() => onApply(p)}>{t('preset.apply')}</button>
         </div>
       ))}
     </div>
@@ -355,6 +345,7 @@ export function StructurePreviewBox({ format, count, rules }: {
 }) {
   const t = useT();
   const p: StructurePreview = previewStructure(format, count, rules);
+  const stages = stagePlan(format, rules, count);
   return (
     <div className="preview">
       <header className="preview-head">
@@ -379,8 +370,8 @@ export function StructurePreviewBox({ format, count, rules }: {
         </table>
       ) : null}
       {p.notes.map(n => <p key={n} className="f-hint">{t(n)}</p>)}
-      <ol className="stage-plan">
-        {stagePlan(format, rules, count).map((s, i) => (
+      {stages.length > 1 && <ol className="stage-plan">
+        {stages.map((s, i) => (
           <li key={i}>
             <b>{t(s.key)}</b>
             <span className={'chip' + (s.generatedNow ? ' ok' : '')}>
@@ -390,13 +381,13 @@ export function StructurePreviewBox({ format, count, rules }: {
             <span className="f-hint">{t(s.produces)}</span>
           </li>
         ))}
-      </ol>
-      <p className="rule-note">
+      </ol>}
+      <div className="rule-note">
         <b>{t('mode.rules.manual')}</b>
         <ul className="rule-list">
           {manualSteps(format).map(k => <li key={String(k)}>{t(k)}</li>)}
         </ul>
-      </p>
+      </div>
     </div>
   );
 }
@@ -426,8 +417,9 @@ export function SetupSummary({ format, rules, count }: {
           </td></tr>
           <tr><th scope="row">{t('mode.summaryOutput')}</th><td>
             {p.matches === null ? t('preview.matches')
-              : t('mode.summaryOutputValue', { n: total })}
-            {p.byes > 0 ? ` Â· ${t('preview.byes')}: ${p.byes}` : ''}
+              : typeof count === 'number' && count >= 2 ? t('mode.summaryOutputValue', { n: total })
+                : t('mode.summaryOutputExample', { players: PREVIEW_SAMPLE, n: total })}
+            {p.byes > 0 ? ` · ${t('preview.byes')}: ${p.byes}` : ''}
           </td></tr>
         </tbody>
       </table>
@@ -449,7 +441,7 @@ export function Glossary({ format }: { format: string }) {
       <dl className="glossary-list">
         {terms.map(term => {
           const full = t(term);
-          const cut = full.indexOf(' â€” ');
+          const cut = full.indexOf(' — ');
           return (
             <div key={term}>
               <dt>{cut > 0 ? full.slice(0, cut) : full}</dt>
@@ -461,8 +453,6 @@ export function Glossary({ format }: { format: string }) {
     </details>
   );
 }
-
-/* ----------------------------------------------------- mode-relevant rules */
 
 /* ----------------------------------------------------- mode-relevant rules */
 
@@ -478,20 +468,15 @@ function PointsFields({ format, rules, set, reporting }: {
     // format that has no walkover is a setting the engine would ignore.
     if (!rule) return null;
     return (
-      <Field key={field} field={field} label={
-        <>
-          {t(label)}
-          {rule ? <RuleTag status={rule.status} affects={rule.affects} /> : null}
-        </>
-      } hint={rule ? t(rule.why) : undefined}>
-        <input type="number" min={0} value={rules[field]} onChange={e => set({ [field]: Number(e.target.value) })} />
+      <Field key={field} field={field} label={t(label)} hint={rule ? t(rule.why) : undefined}>
+        <NumberInput min={0} value={rules[field]} onChange={n => set({ [field]: n })} />
       </Field>
     );
   };
   return (
     <>
-      {reporting ? <p className="rule-note">{t('mode.points.bracket')}</p> : null}
-      <div className="grid2">
+      {reporting ? <p className="rule-note"><b>{t('mode.status.reporting')}:</b> {t('mode.points.bracket')}</p> : null}
+      <div className="points-grid">
         {num('winPoints', 'rules.win')}
         {num('drawPoints', 'rules.draw')}
         {num('lossPoints', 'rules.loss')}
@@ -501,7 +486,7 @@ function PointsFields({ format, rules, set, reporting }: {
   );
 }
 
-/** Draws, and â€” in a bracket â€” the rule that settles a level match. */
+/** Draws, and — in a bracket — the rule that settles a level match. */
 function DrawSettings({ format, rules, set, err }: {
   format: string; rules: RuleSet; set: Patch; err: (f: string) => string | undefined;
 }) {
@@ -512,12 +497,12 @@ function DrawSettings({ format, rules, set, err }: {
   return (
     <>
       <Switch field="allowDraws" checked={rules.allowDraws} onChange={v => set({ allowDraws: v })}
-        label={<>{t('rules.allowDraws')}{drawsRule ? <RuleTag status={drawsRule.status} affects={drawsRule.affects} /> : null}</>}
+        label={t('rules.allowDraws')}
         hint={drawsRule ? t(drawsRule.why) : undefined} />
       {spec.draws.policy === 'requires-resolution' ? (
         <Field
           field="drawResolution"
-          label={<>{t('mode.rules.drawRule')}{resRule ? <RuleTag status={resRule.status} affects={resRule.affects} /> : null}</>}
+          label={t('mode.rules.drawRule')}
           hint={t('mode.why.drawResolution')}
           error={err('drawResolution')}>
           <select
@@ -542,12 +527,12 @@ function FieldTagLine({ format, field }: { format: string; field: keyof RuleSet 
   if (!rule) return null;
   return (
     <p className="rule-note">
-      <RuleTag status={rule.status} affects={rule.affects} /> {t(rule.why)}
+      {t(rule.why)}
     </p>
   );
 }
 
-/** Group count, who advances, and the resulting sizes â€” stated, not implied. */
+/** Group count, who advances, and the resulting sizes — stated, not implied. */
 function GroupSettings({ format, rules, set, count, err }: {
   format: string; rules: RuleSet; set: Patch; count?: number | null; err: (f: string) => string | undefined;
 }) {
@@ -557,14 +542,14 @@ function GroupSettings({ format, rules, set, count, err }: {
   const ap = fieldRule(format, 'advancePerGroup');
   return (
     <>
-      <div className="grid2">
-        <Field field="groupCount" label={<>{t('common.groups')}{gc ? <RuleTag status={gc.status} affects={gc.affects} /> : null}</>}
+      <div className="points-grid">
+        <Field field="groupCount" label={t('common.groupCount')}
           error={err('groupCount')}>
-          <input type="number" min={2} value={rules.groupCount ?? 2} onChange={e => set({ groupCount: Number(e.target.value) })} />
+          <NumberInput min={2} value={rules.groupCount ?? 2} onChange={n => set({ groupCount: Math.floor(n) })} />
         </Field>
-        <Field field="advancePerGroup" label={<>{t('rules.advance')}{ap ? <RuleTag status={ap.status} affects={ap.affects} /> : null}</>}
-          hint={groupHint(count, rules.groupCount ?? 2)} error={err('advancePerGroup')}>
-          <input type="number" min={1} value={rules.advancePerGroup ?? 2} onChange={e => set({ advancePerGroup: Number(e.target.value) })} />
+        <Field field="advancePerGroup" label={t('rules.advance')}
+          error={err('advancePerGroup')}>
+          <NumberInput min={1} value={rules.advancePerGroup ?? 2} onChange={n => set({ advancePerGroup: Math.floor(n) })} />
         </Field>
       </div>
       <p className="rule-note">
@@ -576,23 +561,15 @@ function GroupSettings({ format, rules, set, count, err }: {
   );
 }
 
-/** "one group holds about 6" â€” the number that makes the advance field checkable. */
-function groupHint(count: number | null | undefined, groups: number): string | undefined {
-  const t = useT();
-  if (typeof count !== 'number' || count < 2 || groups < 1) return undefined;
-  return t('mode.sum.groupsValue', { groups: count, advance: Math.floor(count / groups) });
-}
-
-/** How many rounds a field of this size could hold without a repeated opponent. */
-function roundsHint(count: number | null | undefined): string | undefined {
-  const t = useT();
+/** How many Swiss rounds make sense for this field: enough for one winner, never a rematch. */
+function roundsHint(count: number | null | undefined, t: ReturnType<typeof useT>): string | undefined {
   if (typeof count !== 'number' || count < 2) return undefined;
-  return t('mode.sum.roundsValue', { rounds: count });
+  return t('mode.swissHint', { n: count, enough: Math.ceil(Math.log2(count)), max: count % 2 === 0 ? count - 1 : count });
 }
 
 /**
  * The rules for this mode, and only these. A setting a format cannot use is not
- * greyed out and not tucked away â€” it is absent, because a points field in a
+ * greyed out and not tucked away — it is absent, because a points field in a
  * knockout teaches the wrong model of what the app will do. Every control that
  * is present says how much it matters here and what changing it changes.
  */
@@ -617,50 +594,26 @@ export function SettingsForMode({ format, rules, set, count, issues = [], groups
   const inertNote = inertHere.length > 0
     ? t('mode.err.inertSettings', { names: inertHere.map(f => labelOfField(f.field)).join(', ') })
     : null;
-  const tag = (field: keyof RuleSet) => {
-    const rule = fieldRule(format, field);
-    return rule ? <RuleTag status={rule.status} affects={rule.affects} /> : null;
-  };
-  /** A field is rendered only when the mode's generator really reads it. */
+    /** A field is rendered only when the mode's generator really reads it. */
   const live = (field: keyof RuleSet) => fieldEffect(format, field) !== 'none';
 
-  /**
-   * A group whose every field the engine already calls `advanced` is not what
-   * this mode is primarily about: a bracket's draw rule, a league's overtime.
-   * It is folded away so the screen answers "what does this mode need?" first.
-   *
-   * The classification is read from the catalogue, never listed here, so a field
-   * the engine marks advanced cannot stay visible in some other mode by accident.
-   */
-  const advancedOf = (g: SettingGroup) => {
-    const fs = specFor(format).fields.filter(f => f.group === g);
-    return fs.length > 0 && fs.every(f => f.status === 'advanced');
-  };
-  // Groups the organiser actually meets for this mode, but which benefit from
-  // being folded away so the first screen answers "what kind of event is this?"
-  // before "what does every field do?".
-  const KEY_GROUPS: readonly SettingGroup[] = ['scoring', 'draws', 'seeding', 'meeting'];
-  const keyGroups = groups.filter(g => KEY_GROUPS.includes(g));
-  const primary = groups.filter(g => !KEY_GROUPS.includes(g) && !advancedOf(g));
-  const secondary = groups.filter(g => !KEY_GROUPS.includes(g) && advancedOf(g));
+  const reportOnly = specFor(format).fields.filter(f => f.group === 'scoring').every(f => f.affects === 'reporting');
+  // What shapes this event stays in view; what has a sound default folds away.
+  const order: SettingGroup[] = ['structure', 'groups', 'rounds', 'meeting', 'seeding', ...(reportOnly ? [] : ['scoring' as const]), 'draws'];
+  const main = order.filter(g => groups.includes(g));
+  const rest = groups.filter(g => !main.includes(g));
 
-  // Returns the panel itself, not a fragment: a key inside a fragment belongs to
-  // nothing, and React then warns about every rendered group.
-  const renderGroup = (g: SettingGroup) => {
-    // When every scoring field is reporting-only (bracket), relabel the panel
-    // so the organiser understands points never decide advancement.
-    const titleKey =
-      g === 'scoring' &&
-      specFor(format).fields.filter(f => f.group === 'scoring').every(f => f.affects === 'reporting')
-        ? 'mode.set.reporting'
-        : GROUP_TITLE[g];
-    return <Panel key={g} title={t(titleKey)}>
+  const renderGroup = (g: SettingGroup) => (
+    <section key={g} className="rule-group">
+          {/* A single control carries its own label; a heading would say it twice. */}
+          {['scoring', 'groups', 'structure', 'tiebreak', 'reporting'].includes(g)
+            ? <h3>{t(g === 'scoring' && reportOnly ? 'mode.set.reporting' : GROUP_TITLE[g])}</h3> : null}
           {g === 'scoring' || g === 'reporting'
-            ? <PointsFields format={format} rules={rules} set={set} reporting={g === 'reporting'} />
+            ? <PointsFields format={format} rules={rules} set={set} reporting={reportOnly} />
             : null}
 
           {g === 'sets' && live('matchLengthMin') ? (
-            <Field field="matchLengthMin" label={<>{labelOfField('matchLengthMin')}{tag('matchLengthMin')}</>} hint={t('mode.why.matchLength')}>
+            <Field field="matchLengthMin" label={labelOfField('matchLengthMin')} hint={t('mode.why.matchLength')}>
               <input type="number" min={0} value={rules.matchLengthMin ?? ''} onChange={e => set({ matchLengthMin: e.target.value ? Number(e.target.value) : null })} />
             </Field>
           ) : null}
@@ -669,15 +622,12 @@ export function SettingsForMode({ format, rules, set, count, issues = [], groups
           {g === 'draws' && live('allowDraws') ? <DrawSettings format={format} rules={rules} set={set} err={err} /> : null}
 
           {g === 'tiebreak' && live('tiebreakOrder') ? (
-            <>
-              <FieldTagLine format={format} field="tiebreakOrder" />
-              <TiebreakOrder order={rules.tiebreakOrder} set={set} />
-            </>
+            <TiebreakOrder order={rules.tiebreakOrder} set={set} />
           ) : null}
 
           {g === 'seeding' && live('seeding') ? (
             <>
-              <Field field="seeding" label={<>{t('rules.seeding')}{tag('seeding')}</>} hint={t('mode.why.seeding')}>
+              <Field field="seeding" label={t('rules.seeding')} hint={t('mode.why.seeding')}>
                 <select value={rules.seeding} onChange={e => set({ seeding: e.target.value as RuleSet['seeding'] })}>
                   <option value="seeded">{t('rules.seedingSeeded')}</option>
                   <option value="random">{t('rules.seedingRandom')}</option>
@@ -686,7 +636,7 @@ export function SettingsForMode({ format, rules, set, count, issues = [], groups
               </Field>
               {fieldRule(format, 'overtimeAllowed') ? (
                 <Switch field="overtimeAllowed" checked={!!rules.overtimeAllowed} onChange={v => set({ overtimeAllowed: v })}
-                  label={<>{t('rules.overtime')}{tag('overtimeAllowed')}</>}
+                  label={t('rules.overtime')}
                   hint={t('mode.why.overtime')} />
               ) : null}
               {err('overtimeAllowed') ? <p className="f-err" role="alert">{err('overtimeAllowed')}</p> : null}
@@ -697,21 +647,21 @@ export function SettingsForMode({ format, rules, set, count, issues = [], groups
             ? <GroupSettings format={format} rules={rules} set={set} count={count} err={err} /> : null}
 
           {g === 'rounds' && live('swissRounds') ? (
-            <Field field="swissRounds" label={<>{t('rules.swissRounds')}{tag('swissRounds')}</>}
-              hint={roundsHint(count)} error={err('swissRounds')}>
-              <input type="number" min={1} value={rules.swissRounds ?? 5} onChange={e => set({ swissRounds: Number(e.target.value) })} />
+            <Field field="swissRounds" label={t('rules.swissRounds')}
+              hint={roundsHint(count, t)} error={err('swissRounds')}>
+              <NumberInput min={1} value={rules.swissRounds ?? 5} onChange={n => set({ swissRounds: Math.floor(n) })} />
             </Field>
           ) : null}
 
           {g === 'meeting' && live('homeAway') ? (
             <Switch field="homeAway" checked={!!rules.homeAway} onChange={v => set({ homeAway: v })}
-              label={<>{t('rules.homeAway')}{tag('homeAway')}</>}
+              label={t('rules.homeAway')}
               hint={t('mode.why.homeAway')} />
           ) : null}
 
           {g === 'byes' && live('byePoints') ? (
-            <Field field="byePoints" label={<>{t('rules.byePoints')}{tag('byePoints')}</>} hint={t('mode.why.byePoints')}>
-              <input type="number" min={0} value={rules.byePoints ?? 3} onChange={e => set({ byePoints: Number(e.target.value) })} />
+            <Field field="byePoints" label={t('rules.byePoints')} hint={t('mode.why.byePoints')}>
+              <NumberInput min={0} value={rules.byePoints ?? 3} onChange={n => set({ byePoints: n })} />
             </Field>
           ) : null}
 
@@ -720,7 +670,7 @@ export function SettingsForMode({ format, rules, set, count, issues = [], groups
               <FieldTagLine format={format} field="customStage" />
               <Field
                 field="customStage"
-                label={<>{t('rules.customStage')}{tag('customStage')}</>}
+                label={t('rules.customStage')}
                 hint={t('mode.why.customStage')}
                 error={err('customStage')}>
                 <select
@@ -733,31 +683,22 @@ export function SettingsForMode({ format, rules, set, count, issues = [], groups
                       value={s}
                       disabled={!GENERATED_CUSTOM_STAGES.includes(s)}>
                       {t(`mode.stageName.${s}` as Key)}
-                      {GENERATED_CUSTOM_STAGES.includes(s) ? '' : ` â€” ${t('mode.no.multiStage')}`}
+                      {GENERATED_CUSTOM_STAGES.includes(s) ? '' : ` — ${t('mode.no.multiStage')}`}
                     </option>
                   ))}
                 </select>
               </Field>
             </>
           ) : null}
-    </Panel>
-  };
+    </section>
+  );
 
   return (
     <>
-      {primary.map(renderGroup)}
-      {keyGroups.length > 0 ? (
-        <Collapse
-          title={t('mode.keySettingsTitle')}
-          sub={t('mode.keySettingsSub')}
-          className="mode-advanced"
-        >
-          {keyGroups.map(renderGroup)}
-        </Collapse>
-      ) : null}
-      {secondary.length > 0 ? (
-        <Collapse title={t('mode.advancedTitle')} sub={t('mode.advancedSub')}>
-          {secondary.map(renderGroup)}
+      {main.map(renderGroup)}
+      {rest.length > 0 ? (
+        <Collapse title={t('mode.advancedTitle')} sub={rest.map(g => t(g === 'scoring' ? 'mode.set.reporting' : GROUP_TITLE[g])).join(', ')}>
+          {rest.map(renderGroup)}
         </Collapse>
       ) : null}
       {/* Said once, at the end. Inside every group it repeated the same sentence

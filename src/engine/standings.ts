@@ -30,7 +30,9 @@ export function computeStandings(
     if (!homeId && !awayId) continue;
     if (r.status === 'scheduled' || r.status === 'unfinished' || r.status === 'interrupted' || r.status === 'tbd') continue;
     if (r.status === 'bye') {
-      const pid = decidedWinner(m);
+      // Only Swiss pays for a free pass. In a round robin everyone sits out once
+      // (or a whole group never does), so points there would only distort the table.
+      const pid = m.bracket?.kind === 'swiss' ? decidedWinner(m) : null;
       if (pid && rows.has(pid)) {
         const row = rows.get(pid)!;
         row.played += 1; row.wins += 1; row.points += rules.byePoints ?? rules.winPoints;

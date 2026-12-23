@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../state/store';
-import { applyWithdrawals } from '../engine/result';
+import { applyWithdrawals, undoWithdrawal } from '../engine/result';
 import { Participant, uid } from '../engine/types';
 import { Alert, Empty, Page, Panel, Toolbar } from './kit';
 import { useT } from '../i18n';
@@ -32,15 +32,13 @@ export default function Participants() {
   const edit = (id: string, patch: Partial<Participant>) =>
     update(d => {
       const participants = d.participants.map(p => p.id === id ? { ...p, ...patch } : p);
-      // Withdrawal ejects the occupant from unplayed matches (walkover for the
-      // opponent); re-activation does NOT auto-restore — organizer re-seeds or
-      // edits explicitly. Played history is always kept (identity is id-based).
-      if (patch.active === false) {
-        const w = applyWithdrawals(d.matches, new Set([id]));
-        return { ...d, participants, matches: w.matches };
-      }
+      // Withdrawal gives the opponents of unplayed matches a walkover; coming back
+      // takes those walkovers away again. Matches already played always stand.
+      if (patch.active === false) return { ...d, participants, matches: applyWithdrawals(d.matches, new Set([id])).matches };
+      if (patch.active === true) return { ...d, participants, matches: undoWithdrawal(d.matches, id) };
       return { ...d, participants };
     }, 'participant.edit');
+  const inDraw = new Set(domain.matches.flatMap(m => [m.homeId, m.awayId]));
   const remove = (id: string, n: string) => {
     if (settings.confirmDestructive && !window.confirm(t('part.removeConfirm', { name: n }))) return;
     update(d => ({ ...d, participants: d.participants.filter(p => p.id !== id) }), 'participant.remove ' + n);
@@ -62,7 +60,6 @@ export default function Participants() {
     <Page
       title={t('part.title')}
       sub={t('part.sub', { active, total: domain.participants.length, bracket: domain.matches.length ? t('part.subBracket') : '' })}
-      actions={<button className="btn primary" disabled={domain.participants.length < 2} onClick={() => go('rules')}>{t('part.continueRules')}</button>}
     >
       {err && <Alert tone="err" title={t('part.notAdded')}>{err}</Alert>}
 
@@ -129,8 +126,8 @@ export default function Participants() {
                       <td className="num"><input className="cell-input" type="number" style={{ width: 66, textAlign: 'right' }}
                         value={p.seed ?? ''} aria-label={t('part.seedOf', { name: p.name })}
                         onChange={e => edit(p.id, { seed: e.target.value ? Number(e.target.value) : undefined })} /></td>
-                      <td><input className="cell-input" value={p.tags.join(', ')} placeholder="—" aria-label={t('part.tagsOf', { name: p.name })}
-                        onChange={e => edit(p.id, { tags: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} /></td>
+                      <td><input className="cell-input" key={p.tags.join()} defaultValue={p.tags.join(', ')} placeholder="—" aria-label={t('part.tagsOf', { name: p.name })}
+                        onBlur={e => { if (e.target.value !== p.tags.join(', ')) edit(p.id, { tags: e.target.value.split(',').map(s => s.trim()).filter(Boolean) }); }} /></td>
                       <td>{p.active
                         ? <span className="pill pill-ok">{t('status.active')}</span>
                         : <span className="pill pill-warn">{t('status.withdrawn')}</span>}</td>
@@ -139,7 +136,8 @@ export default function Participants() {
                           title={p.active ? t('part.ejectTitle') : t('part.reactivateTitle')}>
                           {p.active ? t('part.withdraw') : t('part.reactivate')}
                         </button>{' '}
-                        <button className="btn sm quiet" onClick={() => remove(p.id, p.name)}>{t('common.remove')}</button>
+                        <button className="btn sm quiet" onClick={() => remove(p.id, p.name)}
+                          disabled={inDraw.has(p.id)} title={inDraw.has(p.id) ? t('part.removeInDraw') : undefined}>{t('common.remove')}</button>
                       </td>
                     </tr>
                   );
@@ -151,16 +149,15 @@ export default function Participants() {
         )}
       </Panel>
 
-      <div className="footbar">
+      {domain.matches.length === 0 && <div className="footbar">
         <span className="muted">
           {domain.participants.length < 2
             ? t('part.needTwo')
             : t('part.nextHint')}
         </span>
         <span className="sp" />
-        <button className="btn" onClick={() => go('overview')}>{t('nav.overview')}</button>
         <button className="btn primary" disabled={domain.participants.length < 2} onClick={() => go('rules')}>{t('part.continueRules')}</button>
-      </div>
+      </div>}
     </Page>
   );
 }

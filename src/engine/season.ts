@@ -8,7 +8,8 @@
 //
 // Only *finished* events award points, so a half-played tournament can never
 // move the league.
-import { Match, ProjectFile, SeasonRef } from './types';
+import { Match, ProjectFile, SeasonRef, Tournament } from './types';
+import { isDormantReset } from './double';
 import { computeStandings } from './standings';
 import { knockoutPlaces } from './bracket-view';
 import { hasPointTable } from './generate';
@@ -23,8 +24,12 @@ export function pointsForPlace(place: number): number {
 const FINISHED: ReadonlySet<string> = new Set(['played', 'draw', 'walkover', 'overtime']);
 
 /** A tournament that has played out: at least one real match, all decided. */
-export function isComplete(matches: Match[]): boolean {
-  const real = matches.filter(m => m.result.status !== 'bye');
+export function isComplete(matches: Match[], tournament?: Tournament): boolean {
+  const real = matches.filter(m => m.result.status !== 'bye' && !isDormantReset(m));
+  // Two formats are generated stage by stage, so "nothing open" is not "finished".
+  if (tournament?.format === 'groups-knockout' && !matches.some(m => !m.groupId)) return false;
+  if (tournament?.format === 'swiss'
+    && Math.max(0, ...matches.map(m => m.round)) < (tournament.rules.swissRounds ?? 5)) return false;
   return real.length > 0 && real.every(m => FINISHED.has(m.result.status));
 }
 
@@ -34,20 +39,24 @@ export interface FinalPlace { participantId: string; name: string; place: number
 export function finalPlaces(file: ProjectFile): FinalPlace[] {
   const { tournament, participants, matches } = file;
   const nameOf = new Map(participants.map(p => [p.id, p.name]));
-  if (hasPointTable(tournament.format)) {
-    return computeStandings(participants, matches, tournament.rules)
-      .map(r => ({ participantId: r.participantId, name: nameOf.get(r.participantId) ?? '?', place: r.rank }));
+  const table = () => computeStandings(participants, matches.filter(m => ko.length === 0 || !!m.groupId), tournament.rules);
+  const ko = tournament.format === 'groups-knockout' ? matches.filter(m => !m.groupId) : [];
+  if (hasPointTable(tournament.format) && !ko.length) {
+    return table().map(r => ({ participantId: r.participantId, name: nameOf.get(r.participantId) ?? '?', place: r.rank }));
   }
   // A bracket is decided by who survived, not by points.
-  const ko = matches.filter(m => !m.groupId);
   // knockoutPlaces() asks for a name by id and accepts an unknown one, so the
   // lookup has to tolerate a missing entry as well as a missing id.
-  const places = knockoutPlaces(ko, id => (id ? nameOf.get(id) ?? '' : ''));
-  return places.map(p => {
-    const hit = participants.find(x => x.name === p.name);
-    return { participantId: hit?.id ?? p.name, name: p.name, place: p.place };
-  });
+  const places = knockoutPlaces(ko.length ? ko : matches, id => (id ? nameOf.get(id) ?? '' : ''))
+    .map(p => ({ participantId: p.id, name: p.name, place: p.place }));
+  if (!ko.length || !places.length) return places;
+  // Those who never left the groups follow the bracket, in table order.
+  const inBracket = new Set(ko.flatMap(m => [m.homeId, m.awayId]));
+  return [...places, ...table().filter(r => !inBracket.has(r.participantId))
+    .map((r, i) => ({ participantId: r.participantId, name: nameOf.get(r.participantId) ?? '?', place: inBracketCount(inBracket) + i + 1 }))];
 }
+
+const inBracketCount = (ids: Set<string | null>) => [...ids].filter(Boolean).length;
 
 export interface SeasonRow {
   key: string;
@@ -98,7 +107,7 @@ export function buildSeason(
     .filter(f => seasonOf(f)?.id === id)
     .sort((a, b) => (b.tournament.dates?.start ?? b.tournament.createdAt)
       .localeCompare(a.tournament.dates?.start ?? a.tournament.createdAt));
-  const counted = requireComplete ? events.filter(f => isComplete(f.matches)) : events;
+  const counted = requireComplete ? events.filter(f => isComplete(f.matches, f.tournament)) : events;
   const acc = new Map<string, SeasonRow>();
   for (const f of counted) {
     for (const p of finalPlaces(f)) {

@@ -21,7 +21,9 @@ import { GF_ROUND, GF_RESET_ROUND } from './double';
 //    (srcHome/srcAway) are NOT rewritten — the swap is applied to occupants
 //    only for display/pairing; provenance stays intact for future recomputes.
 // Never throws; unknown ids resolve to TBD.
-export function recomputeBracket(matches: Match[]): Match[] {
+export function recomputeBracket(input: Match[]): Match[] {
+  // The caller's matches are also the undo history: they are copied, never edited.
+  const matches = input.map(m => ({ ...m, bracket: m.bracket && { ...m.bracket } }));
   const byId = new Map(matches.map(m => [m.id, m]));
   const decided = (id: string): string | null => {
     const m = byId.get(id);

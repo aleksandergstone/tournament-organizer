@@ -9,13 +9,13 @@ import { RuleSet } from '../engine/types';
 import { genSingleElim } from '../engine/elim';
 import { genDoubleElim } from '../engine/double';
 import { recomputeBracket } from '../engine/recompute';
-import { genRoundRobin, genGroupsKnockout, genLeague, describeFormat } from '../engine/generate';
+import { genRoundRobin, genGroupsKnockout, genLeague, describeFormat, hasBracket } from '../engine/generate';
 import { swissPairings } from '../engine/swiss';
 import { adaptRulesToFormat, validateModeSetup, visibleGroups } from '../engine/mode-info';
 import { applyPreset, type Preset } from '../engine/presets';
-import { Alert, Field, Page, Panel } from './kit';
+import { Alert, Collapse, Field, Page, Panel } from './kit';
 import {
-  Glossary, ModeExplainer, PresetPicker, PreviewWarning, SettingsForMode, StructurePreviewBox,
+  ModeExplainer, PresetPicker, PreviewWarning, SettingsForMode, StructurePreviewBox,
 } from './modes';
 import { useT } from '../i18n';
 
@@ -41,9 +41,8 @@ export default function Rules() {
     else if (f === 'groups-knockout') { const g = genGroupsKnockout(ps, r); matches = g.matches; groups = g.groups; }
     else if (f === 'swiss') { const st = new Map(ps.map(p => [p.id, 0])); matches = swissPairings(ps, [], st, 1); groups = []; }
     else if (f === 'double-elimination') { const g = genDoubleElim(ps, r); matches = recomputeBracket(g.matches); groups = []; }
-    update(() => ({ tournament: domain.tournament, participants: ps, groups, matches, audit: domain.audit, resources: domain.resources ?? [] }), `structure.generate ${matches.length}`);
-    // The format name is data for the detail column, not part of the sentence.
-    go('bracket');
+    update(d => ({ ...d, groups, matches }), `structure.generate ${matches.length}`);
+    go(f !== 'groups-knockout' && hasBracket(f) ? 'bracket' : 'matches');
   };
   const n = domain.participants.filter(p => p.active).length;
   const hasResults = domain.matches.some(m => FINISHED.has(m.result.status));
@@ -52,7 +51,7 @@ export default function Rules() {
   const issues = validateModeSetup(currentFormat, r, count);
   return (
     <Page title={t('rules.title')} sub={t('rules.sub')}>
-      <Panel title={t('wizard.format')}>
+      <Panel>
         <Field label={t('wizard.format')} hint={t('rules.formatHint')}>
           <select value={currentFormat} onChange={e => {
             const format = e.target.value;
@@ -72,31 +71,29 @@ export default function Rules() {
           </select>
         </Field>
         <ModeExplainer format={currentFormat} rules={r} count={count} />
+        <Collapse title={t('mode.presetsTitle')} sub={t('mode.presetsSub')}>
+          <PresetPicker format={currentFormat} rules={r} onApply={(p: Preset) => set(applyPreset(r, p))} />
+        </Collapse>
       </Panel>
 
-      <Panel title={t('mode.presetsTitle')} sub={t('mode.presetsSub')}>
-        <PresetPicker format={currentFormat} rules={r} onApply={(p: Preset) => set(applyPreset(r, p))} />
+      <Panel title={t('mode.settingsTitle')}>
+        <SettingsForMode format={currentFormat} rules={r} set={set} count={count}
+          groups={visibleGroups(currentFormat)} issues={issues} />
+        {currentFormat === 'double-elimination' && (
+          <section className="rule-group">
+            <h3>{t('double.endingTitle')}</h3>
+            <Field label={t('double.endingLabel')} hint={t('double.endingHint')}>
+              <select value={r.doubleElimEnding ?? 'double'} onChange={e => {
+                set({ doubleElimEnding: e.target.value as 'single' | 'double' | 'thirdPlace' });
+              }}>
+                <option value="single">{t('double.end.single')}</option>
+                <option value="double">{t('double.end.double')}</option>
+                <option value="thirdPlace">{t('double.end.thirdPlace')}</option>
+              </select>
+            </Field>
+          </section>
+        )}
       </Panel>
-
-      <div className="section-head">
-        <h2>{t('mode.settingsTitle')}</h2>
-      </div>
-      <SettingsForMode format={currentFormat} rules={r} set={set} count={count}
-        groups={visibleGroups(currentFormat)} issues={issues} />
-
-      {currentFormat === 'double-elimination' && (
-        <Panel title={t('double.endingTitle')} sub={t('double.endingSub')}>
-          <Field label={t('double.endingLabel')} hint={t('double.endingHint')}>
-            <select value={r.doubleElimEnding ?? 'single'} onChange={e => {
-              set({ doubleElimEnding: e.target.value as 'single' | 'double' | 'thirdPlace' });
-            }}>
-              <option value="single">{t('double.end.single')}</option>
-              <option value="double">{t('double.end.double')}</option>
-              <option value="thirdPlace">{t('double.end.thirdPlace')}</option>
-            </select>
-          </Field>
-        </Panel>
-      )}
 
       <Panel title={t('mode.generateTitle')} sub={t('mode.generateSub')}>
         <PreviewWarning format={currentFormat} rules={r} count={count} />
@@ -110,8 +107,6 @@ export default function Rules() {
       )}
       {n < 2 && <Alert tone="warn" title={t('rules.notEnough')}>{t('rules.notEnoughBody', { n })}</Alert>}
       {hasResults && <Alert tone="warn" title={t('rules.resultsLost')}>{t('rules.resultsLostBody')}</Alert>}
-
-      <Glossary format={currentFormat} />
 
       <div className="footbar">
         <span className="muted">

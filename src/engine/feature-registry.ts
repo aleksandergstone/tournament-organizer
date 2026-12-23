@@ -12,7 +12,7 @@
 //
 // Access follows from the class and is never written by hand:
 //
-//   free, reporting â†’ 'always'   pro â†’ 'license'   planned â†’ 'none'
+//   free, reporting → 'always'   pro → 'license'   planned → 'none'
 //
 // A `reporting` or `planned` feature is therefore never something a customer can
 // buy. It is shown, or it is not, and that has nothing to do with payment.

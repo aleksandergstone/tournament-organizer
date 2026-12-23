@@ -16,10 +16,11 @@
 import { useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { useApp } from '../state/store';
-import { buildSnapshot, publicUrl, type PublishVisibility } from '../engine/publish';
-import { PUBLISH_ENDPOINT, BUILT_IN_PUBLISH_TOKEN, publishSlug } from '../engine/publish-slug';
-import { PublishError, publishSnapshot, revokePublished } from '../engine/publish-client';
-import { publishLogo } from '../engine/publisher';
+import { publicUrl, type PublishVisibility } from '../engine/publish';
+import { PUBLISH_ENDPOINT, publishSlug } from '../engine/publish-slug';
+import { desktop } from '../engine/desktop';
+import { PublishError, revokePublished } from '../engine/publish-client';
+import { publishLogo, resolveTarget, sendSnapshot, snapshotFor } from '../engine/publisher';
 import { Alert, Field, Page, Panel } from './kit';
 import { useT } from '../i18n';
 
@@ -32,10 +33,6 @@ export default function Publish() {
 
   const enabled = settings.publishEnabled === true;
   const visibility = (settings.publishVisibility ?? 'unlisted') as PublishVisibility;
-  // A token in settings wins, so an organizer on their own site is not stuck with
-  // the one baked into this build. Otherwise the app shares with no setup at all,
-  // which is the point: there is nothing to type before the first publish.
-  const token = (settings.publishToken ?? '').trim() || BUILT_IN_PUBLISH_TOKEN;
   // Whether the organizer has supplied their own, rather than using the one this
   // build carries. It decides whether the token panel exists at all.
   const customToken = (settings.publishToken ?? '').trim().length > 0;
@@ -45,7 +42,7 @@ export default function Publish() {
   // activation it is derived from the event name — which is what the organizer is
   // about to receive, so they can see it before committing.
   const slug = useMemo(
-    () => settings.publishSlug ?? publishSlug(tournament.name, settings.publishSlugTaken ?? []),
+    () => settings.publishSlug || publishSlug(tournament.name, settings.publishSlugTaken ?? []),
     [settings.publishSlug, tournament.name, settings.publishSlugTaken],
   );
   const url = publicUrl(PUBLISH_ENDPOINT, slug);
@@ -74,23 +71,28 @@ export default function Publish() {
     setBusy(true);
     setMsg(null);
     try {
-      const snapshot = buildSnapshot({
-        tournament,
-        participants: domain.participants,
-        matches: domain.matches,
-        groups: domain.groups,
-        resources: domain.resources,
-        slug,
-        visibility: opts?.vis ?? visibility,
-        revision: (settings.publishRevision ?? 0) + 1,
-        // The organizer's own logo, shrunk to something worth sending. A failure
-        // here costs the picture, never the publish.
-        logoUrl: await publishLogo(tournament),
-      });
-      await publishSnapshot({ endpoint: PUBLISH_ENDPOINT, token, slug }, snapshot);
+      const ownerKey = settings.publishOwnerKey || crypto.randomUUID();
+      // The organizer's own logo, shrunk to something worth sending. A failure
+      // here costs the picture, never the publish.
+      const logo = await publishLogo(tournament);
+      const attempt = (address: string) => {
+        const target = resolveTarget(settings, tournament.name, { slug: address, visibility: opts?.vis, ownerKey });
+        return sendSnapshot(target, snapshotFor(domain, settings, target, logo));
+      };
+      let address = slug;
+      let outcome = await attempt(address);
+      // Somebody else's event already lives here. Only a link nobody has been
+      // given yet may move, so a new one quietly gets a few extra characters.
+      if (!outcome.ok && outcome.problem === 'taken' && !enabled) {
+        address = publishSlug(tournament.name, [slug, publishSlug(tournament.name)]);
+        outcome = await attempt(address);
+      }
+      if (!outcome.ok) throw new PublishError(outcome.problem, url);
       persist({
-        publishRevision: snapshot.revision,
+        publishRevision: outcome.revision,
         publishSentAt: new Date().toISOString(),
+        publishOwnerKey: ownerKey,
+        publishSlug: address,
         ...opts?.extra,
       });
       setMsg({ kind: 'ok', text: t('pub.sent') });
@@ -104,7 +106,7 @@ export default function Publish() {
   };
 
   /** One click: the first snapshot goes out and the link goes live. */
-  const activate = () => void send({ extra: { publishEnabled: true, publishSlug: slug } });
+  const activate = () => void send({ extra: { publishEnabled: true } });
 
   /**
    * The one way sharing ends. The slug is pinned, so this revokes exactly the
@@ -116,8 +118,8 @@ export default function Publish() {
     setBusy(true);
     setMsg(null);
     try {
-      await revokePublished({ endpoint: PUBLISH_ENDPOINT, token, slug });
-      persist({ publishEnabled: false, publishSlug: '' });
+      await revokePublished(resolveTarget(settings, tournament.name));
+      persist({ publishEnabled: false, publishSlug: undefined });
       setQr('');
       setMsg({ kind: 'ok', text: t('pub.deleted') });
     } catch (e) {
@@ -169,20 +171,22 @@ export default function Publish() {
     else persist({ publishVisibility: v });
   };
 
+  const who = (
+    <Field label={t('pub.vis')} hint={t('pub.visHint')}>
+      <select value={visibility} disabled={busy} onChange={e => changeVisibility(e.target.value as PublishVisibility)}>
+        {VISIBILITIES.map(v => <option key={v} value={v}>{t(`pub.${v}` as never)}</option>)}
+      </select>
+    </Field>
+  );
+
   return (
     <Page title={t('pub.title')} sub={t('pub.sub')}>
       {msg ? <Alert tone={msg.kind === 'ok' ? 'ok' : 'err'}>{msg.text}</Alert> : null}
 
-      <Panel title={t('pub.vis')}>
-        <Field label={t('pub.vis')} hint={t('pub.visHint')}>
-          <select value={visibility} disabled={busy} onChange={e => changeVisibility(e.target.value as PublishVisibility)}>
-            {VISIBILITIES.map(v => <option key={v} value={v}>{t(`pub.${v}` as never)}</option>)}
-          </select>
-        </Field>
-      </Panel>
-
       {!enabled ? (
         <Panel title={t('pub.enable')} sub={t('pub.enableHint')}>
+          {who}
+          <p className="f-label">{t('pub.address')}</p>
           {/* The address is shown before anything is sent. An organizer who
               dislikes what their event name turned into can rename the event
               instead of publishing an address nobody will want to hand out. */}
@@ -198,12 +202,14 @@ export default function Publish() {
           <div className="pub-link">{url}</div>
           <div className="row" style={{ marginTop: 12 }}>
             <button className="btn" disabled={busy} onClick={() => void copy()}>{t('pub.copy')}</button>
+            <button className="btn" onClick={() => void desktop.openExternal(url)}>{t('pub.open')}</button>
             <button className="btn quiet" disabled={busy} onClick={() => void share()}>{qr ? t('pub.hideQr') : t('pub.showQr')}</button>
             <button className="btn quiet" disabled={busy} onClick={() => void send()}>{t('pub.send')}</button>
             <button className="btn quiet" disabled={busy} onClick={() => void deleteLink()}>{t('pub.delete')}</button>
           </div>
           {qr ? <img className="pub-qr" src={qr} alt={url} /> : null}
           <p className="hint">{t('pub.autoHint')}</p>
+          {who}
         </Panel>
       )}
 

@@ -4,7 +4,7 @@
 // This is the single source of truth behind the setup screens: the mode picker,
 // the explanations, the presets, the visible settings and the preview all read
 // from here, so a format can never be described one way and generated another.
-// Pure and deterministic â€” no DOM, no randomness, no tournament state.
+// Pure and deterministic — no DOM, no randomness, no tournament state.
 import { t, type Dict } from '../i18n';
 import { CompetitionFormat, DrawResolution, GENERATED_CUSTOM_STAGES, Match, Participant, RuleSet, ValidationIssueLike } from './types';
 import { genSingleElim } from './elim';
@@ -36,11 +36,11 @@ export type SettingGroup =
 
 export interface ModeInfo {
   format: CompetitionFormat;
-  /** Where the mode lives in the picker â€” by intent, not by feature name. */
+  /** Where the mode lives in the picker — by intent, not by feature name. */
   group: 'quick' | 'ranking' | 'groups' | 'other';
   /** One-line meaning, plain language, no jargon. */
   meaning: keyof Dict;
-  /** A concrete, checkable example: "8 players â†’ â€¦". */
+  /** A concrete, checkable example: "8 players → …". */
   example: keyof Dict;
   goodFor: keyof Dict;
   notIncluded: keyof Dict;
@@ -58,7 +58,7 @@ export interface ModeInfo {
  * The catalogue. Order inside each group is the order the picker shows.
  *
  * `points` and `bracket` are the same facts the engine uses to decide whether a
- * ranking table or a bracket makes sense â€” see hasPointTable()/hasBracket().
+ * ranking table or a bracket makes sense — see hasPointTable()/hasBracket().
  */
 export const MODES: readonly ModeInfo[] = [
   {
@@ -157,7 +157,7 @@ export function modeOf(format: string): ModeInfo {
   return BY_FORMAT.get(format as CompetitionFormat) ?? modeOf('custom');
 }
 
-/** Only these setting groups are shown for a format â€” the rest stay hidden. */
+/** Only these setting groups are shown for a format — the rest stay hidden. */
 export function settingGroupsFor(format: string): readonly SettingGroup[] {
   return modeOf(format).settings;
 }
@@ -175,7 +175,7 @@ export interface StructurePreview {
   notes: (keyof Dict)[];
   /** Matches that exist as soon as the organizer presses generate. */
   matches: number | null;
-  /** Matches that only appear later â€” the next Swiss round, the knockout. */
+  /** Matches that only appear later — the next Swiss round, the knockout. */
   later: number;
   /** Free passes the plan contains. A bye is a slot, not a match to play. */
   byes: number;
@@ -212,7 +212,7 @@ function syntheticField(count: number): Participant[] {
 }
 
 /**
- * What the real generator would create for a field of this size â€” counted, not
+ * What the real generator would create for a field of this size — counted, not
  * estimated, by running it on a synthetic field. Seeding is forced to the input
  * order so the count is deterministic; the order of the pairings never changes
  * how many matches there are.
@@ -230,10 +230,10 @@ function planned(format: string, count: number, rules: RuleSet): { played: numbe
           : format === 'groups-knockout' ? genGroupsKnockout(ps, r).matches
             : format === 'swiss' ? swissPairings(ps, [], new Map(ps.map(p => [p.id, 0])), 1)
               : genRoundRobin(ps, r);
-  // A free pass is a row with one participant and no opponent. A row with two
-  // empty slots is not a bye at all â€” it is a later round waiting for a result,
+  // A free pass is a decided row; round 2 already knowing one side is not one. A row with two
+  // empty slots is not a bye at all — it is a later round waiting for a result,
   // and it still belongs to the total the organizer will play.
-  const byes = all.filter(m => (m.homeId === null) !== (m.awayId === null)).length;
+  const byes = all.filter(m => m.result.status === 'bye').length;
   return { played: all.length - byes, byes };
 }
 
@@ -275,7 +275,7 @@ export function previewStructure(
       push('preview.grandFinal', 1);
       push('preview.matches', matches);
       byeRows();
-      notes.push('preview.noteReset');
+      if ((rules.doubleElimEnding ?? 'double') === 'double') notes.push('preview.noteReset');
       break;
     }
     case 'round-robin':
@@ -313,7 +313,7 @@ export function previewStructure(
       const first = planned(format, count, rules);
       matches = first.played;
       byes = first.byes;
-      const perRound = first.played + first.byes;
+      const perRound = first.played;
       later = (plannedRounds - 1) * perRound;
       push('preview.roundsPlanned', plannedRounds);
       push('preview.matchesPerRound', perRound);
@@ -390,7 +390,7 @@ export function stagePlan(
     let generatedNow = true;
     if (format === 'swiss') {
       generatedNow = i === 0;
-      matches = i === 0 ? p.matches : (plannedRounds > 1 ? Math.floor(((p.matches ?? 0) + p.byes)) : 0);
+      matches = i === 0 ? p.matches : (plannedRounds > 1 ? p.matches : 0);
     } else if (format === 'groups-knockout') {
       generatedNow = i === 0;
       matches = i === 0 ? p.matches : p.later;
@@ -496,7 +496,7 @@ export function validateModeSetup(
       // Someone has to stay behind in each group, or the group stage decides
       // nothing and the bracket is not a qualification at all.
       if (advance >= plan.smallest) {
-        issues.push({ field: 'advancePerGroup', message: t('mode.err.advanceTooMany', { advance, perGroup: plan.smallest }) });
+        issues.push({ field: 'advancePerGroup', message: t('mode.err.advanceTooMany', { n: plan.smallest, advance }) });
       }
       if (groups * advance < 2) {
         issues.push({ field: 'advancePerGroup', message: t('mode.err.advanceNoBracket') });
@@ -549,9 +549,9 @@ export function validateModeSetup(
  * exactly when its group is listed.
  */
 export const SETTING_FIELDS: Record<SettingGroup, readonly (keyof RuleSet)[]> = {
-  // Points for a result â€” the engine of every table-producing format.
+  // Points for a result — the engine of every table-producing format.
   scoring: ['winPoints', 'drawPoints', 'lossPoints', 'walkoverWinnerPoints'],
-  // Sets, games or legs â€” how a match is segmented.
+  // Sets, games or legs — how a match is segmented.
   sets: ['matchLengthMin'],
   draws: ['allowDraws', 'drawResolution'],
   // How equal points are separated.
@@ -611,7 +611,7 @@ export interface FieldRule {
   group: SettingGroup;
   status: SettingStatus;
   affects: ScoreEffect;
-  /** One line saying what this field does â€” in plain words, no jargon. */
+  /** One line saying what this field does — in plain words, no jargon. */
   why: keyof Dict;
 }
 
@@ -629,7 +629,7 @@ export interface ModeSpec {
   draws: { policy: DrawPolicy; why: keyof Dict; resolutions: readonly DrawResolution[] };
   groupSize: { status: SettingStatus; why: keyof Dict };
   advancement: { kind: Advancement; why: keyof Dict };
-  /** 11. How equal points are separated â€” or that there is no order here. */
+  /** 11. How equal points are separated — or that there is no order here. */
   tiebreak: { applies: boolean; why: keyof Dict };
   /** 12. What an export or a printed sheet contains, and what it leaves out. */
   reporting: { produces: keyof Dict; omits: keyof Dict };
@@ -789,6 +789,7 @@ const WHY: Record<keyof RuleSet, keyof Dict> = {
  customPoints: 'mode.why.customPoints',
  nonFinisherPoints: 'mode.why.nonFinisherPoints',
  sailingTiebreak: 'mode.why.sailingTiebreak',
+  fixedGroups: 'sail.groupMode.fixedHint',
    periodPoints: 'mode.why.periodPoints',
   periodsToWin: 'mode.why.periodsToWin',
   winByTwo: 'mode.why.winByTwo',
@@ -833,6 +834,7 @@ const FIELD_LABELS: Record<keyof RuleSet, keyof Dict> = {
  customPoints: 'rules.customPoints',
  nonFinisherPoints: 'rules.nonFinisherPoints',
  sailingTiebreak: 'rules.sailingTiebreak',
+  fixedGroups: 'sail.groupMode.fixed',
    periodPoints: 'rules.periodPoints',
   periodsToWin: 'rules.periodsToWin',
   winByTwo: 'rules.winByTwo',
@@ -1059,7 +1061,7 @@ function buildSpec(m: ModeInfo): ModeSpec {
     tiebreak: TIEBREAK_STMT[cls],
     reporting: REPORTING_STMT[cls],
     edgeCases: EDGE_CASES[cls],
-    unsupported: UNSUPPORTED[cls],
+    unsupported: m.format === 'double-elimination' ? UNSUPPORTED[cls].filter(k => k !== 'mode.no.thirdPlace') : UNSUPPORTED[cls],
     structure: { contains: CONTAINS[cls], excludes: EXCLUDES[cls] },
   };
 }
@@ -1107,13 +1109,13 @@ export function fieldEffect(format: string, field: keyof RuleSet): ScoreEffect {
  *
  * Only the draw rule is touched, because that is the one thing the format itself
  * decides: a bracket cannot advance on a level match, a table can. Points,
- * tie-breaks and the rest are left exactly as they are â€” the organizer set those
+ * tie-breaks and the rest are left exactly as they are — the organizer set those
  * on purpose, and switching format is not a reason to overwrite them.
  */
 export function adaptRulesToFormat(format: string, rules: RuleSet): Partial<RuleSet> {
   const spec = specFor(format);
   if (format === 'double-elimination' && rules.doubleElimEnding === undefined) {
-    return { ...rules, doubleElimEnding: 'single' as const };
+    return { allowDraws: false, drawResolution: 'none', doubleElimEnding: 'double' };
   }
   if (spec.draws.policy === 'requires-resolution') {
     // A bracket starts closed: no draws until a rule to settle them is chosen.
@@ -1126,7 +1128,7 @@ export function adaptRulesToFormat(format: string, rules: RuleSet): Partial<Rule
 /**
  * The fields a mode may actually show as controls: everything it has a rule for
  * except the ones its generator never reads. A field with no effect is not a
- * control â€” it is a sentence in the mode note.
+ * control — it is a sentence in the mode note.
  */
 export function renderableFields(format: string): FieldRule[] {
   return specFor(format).fields.filter(f => f.affects !== 'none');
@@ -1147,7 +1149,7 @@ export function visibleGroups(format: string): SettingGroup[] {
   return spec.groups.filter(g => live.has(g));
 }
 
-/** The groups a format hides â€” the screen explains why instead of leaving a gap. */
+/** The groups a format hides — the screen explains why instead of leaving a gap. */
 export function hiddenGroups(format: string): SettingGroup[] {
   const shown = new Set(visibleGroups(format));
   return ALL_GROUPS.filter(g => !shown.has(g));
@@ -1171,7 +1173,7 @@ export interface GroupPlan {
   sizes: number[];
   smallest: number;
   largest: number;
-  /** True when the count does not divide evenly â€” allowed, and explained. */
+  /** True when the count does not divide evenly — allowed, and explained. */
   uneven: boolean;
   qualifiers: number;
   knockoutSize: number;
@@ -1236,7 +1238,7 @@ export function modesInGroup(group: PickerGroup): ModeInfo[] {
 export interface SummaryLine { key: keyof Dict; value: string }
 
 /**
- * The rules that actually apply, as short lines â€” the "before you create it"
+ * The rules that actually apply, as short lines — the "before you create it"
  * block. Only visible groups produce a line, so a bracket never claims to score
  * points and a league never claims to have rounds.
  */
@@ -1256,7 +1258,8 @@ export function summaryRows(
   if (has('seeding')) {
     rows.push({ key: 'mode.sum.seeding', value: t(`rules.seeding.${rules.seeding}` as never) });
   }
-  if (has('scoring')) {
+  // In a bracket points only appear in reports, so they are not a rule of the event.
+  if (has('scoring') && fieldEffect(format, 'winPoints') !== 'reporting') {
     rows.push({
       key: 'mode.sum.points',
       value: t('mode.sum.pointsValue', { win: rules.winPoints, draw: rules.drawPoints, loss: rules.lossPoints }),
@@ -1280,7 +1283,7 @@ export function summaryRows(
     }
   }
   if (has('tiebreak')) {
-    const names = rules.tiebreakOrder.slice(0, 2)
+    const names = rules.tiebreakOrder.slice(0, 3)
       .map((k) => t(`rules.tiebreak.${k}` as never))
       .join(' \u2192 ');
     rows.push({ key: 'mode.sum.tiebreak', value: names || t('common.tbd') });

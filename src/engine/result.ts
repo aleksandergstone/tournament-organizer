@@ -55,27 +55,18 @@ export function recordResult(
   }
   if (r.status === 'played' || r.status === 'overtime' || r.status === 'draw') {
     const hs = r.homeScore ?? 0, as = r.awayScore ?? 0;
-    if (r.status === 'draw') {
-      // An explicit draw: only meaningful where the mode allows one.
-      if (opts?.knockout) {
-        const rule = rules.drawResolution ?? 'none';
-        if (rule === 'none' || !rules.allowDraws) return { matches, issues: [knockoutMsg(m.roundName)] };
-        if (rule === 'overtime') return { matches, issues: [t('engine.drawOvertime')] };
-      } else if (!rules.allowDraws) {
-        return { matches, issues: [knockoutMsg(m.roundName)] };
+    const level = hs === as || r.status === 'draw';
+    if (level && opts?.knockout) {
+      // Somebody has to go through. A level score counts only together with the
+      // side that won the shoot-out, the replay or the draw of lots.
+      if (!spec.winnerId || (spec.winnerId !== m.homeId && spec.winnerId !== m.awayId)) {
+        const rule = rules.allowDraws ? rules.drawResolution ?? 'none' : 'none';
+        return { matches, issues: [rule === 'overtime' ? t('engine.drawOvertime') : rule === 'none' ? knockoutMsg(m.roundName) : t('engine.levelPick')] };
       }
-      r.winnerId = null;
-    }
-    else if (hs === as) {
-      // A level score. In a bracket it can only be accepted when the mode has a
-      // rule for it, and even then the match stays undecided: the winner has to
-      // come from extra time, a replay or a decider, never from the draw itself.
+      r.winnerId = spec.winnerId;
+      if (r.status === 'draw') r.status = 'played';
+    } else if (level) {
       if (!rules.allowDraws) return { matches, issues: [knockoutMsg(m.roundName)] };
-      if (opts?.knockout) {
-        const rule = rules.drawResolution ?? 'none';
-        if (rule === 'none') return { matches, issues: [knockoutMsg(m.roundName)] };
-        if (rule === 'overtime') return { matches, issues: [t('engine.drawOvertime')] };
-      }
       r.winnerId = null;
       r.status = 'draw';
     }
@@ -109,7 +100,7 @@ export function applyWithdrawals(
 ): { matches: Match[]; changed: number } {
   let changed = 0;
   const next = matches.map(m => {
-    if (withdrawnIds.size === 0) return m;
+    if (withdrawnIds.size === 0 || !m.homeId || !m.awayId) return m;
     const w = m.homeId && withdrawnIds.has(m.homeId) ? m.homeId : m.awayId && withdrawnIds.has(m.awayId) ? m.awayId : null;
     if (!w) return m;
     if (m.result.status === 'bye' || m.result.status === 'played' || m.result.status === 'draw' || m.result.status === 'overtime' || m.result.status === 'walkover') return m; // automatic advances and history stand
@@ -124,7 +115,21 @@ export function applyWithdrawals(
       }, m.homeId, m.awayId),
     };
   });
-  return { matches: recomputeBracket(next), changed };
+  const result = recomputeBracket(next);
+  // The walkover may have moved a withdrawn entrant into another match, such as
+  // the losers' bracket, where the opponent goes through as well.
+  if (changed === 0) return { matches: result, changed };
+  const rest = applyWithdrawals(result, withdrawnIds);
+  return { matches: rest.matches, changed: changed + rest.changed };
+}
+
+/** An entrant is back: the walkovers their withdrawal caused become matches to play again. */
+export function undoWithdrawal(matches: Match[], id: string): Match[] {
+  return recomputeBracket(matches.map(m => (
+    m.result.status === 'walkover' && m.result.note?.includes('[withdrawal]')
+      && (m.homeId === id || m.awayId === id) && m.result.winnerId !== id
+      ? { ...m, result: { homeScore: null, awayScore: null, winnerId: null, status: 'scheduled' as const } }
+      : m)));
 }
 
 function tagNote(note: string | undefined, tag: string): string {

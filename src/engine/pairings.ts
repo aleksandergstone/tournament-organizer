@@ -40,6 +40,26 @@ export function mkMatch(round: number, roundName: string, homeId: string | null,
   };
 }
 
+/**
+ * Round-1 pairs of a bracket, in slot order: 1v8, 4v5, 2v7, 3v6. Neighbouring
+ * pairs meet next, so seeds 1 and 2 can only meet in the final. A pair whose
+ * second entrant does not exist is a free pass, which therefore goes to the
+ * best seeds and never leaves two of them facing each other straight away.
+ */
+export function bracketPairs(ordered: Participant[]): [Participant, Participant | null][] {
+  let slots = [1];
+  while (slots.length < ordered.length) {
+    const sum = slots.length * 2 + 1;
+    slots = slots.flatMap(s => [s, sum - s]);
+  }
+  const pairs: [Participant, Participant | null][] = [];
+  for (let i = 0; i < slots.length; i += 2) {
+    const [a, b] = [slots[i], slots[i + 1]].sort((x, y) => x - y);
+    pairs.push([ordered[a - 1], ordered[b - 1] ?? null]);
+  }
+  return pairs;
+}
+
 export function nextPow2(n: number): number {
   if (n <= 1) return 1;
   let p = 1; while (p < n) p *= 2; return p;

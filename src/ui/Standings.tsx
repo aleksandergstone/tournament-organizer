@@ -2,12 +2,13 @@
 import { useApp } from '../state/store';
 import { useMemo, useState } from 'react';
 import { computeStandings } from '../engine/standings';
-import { pickQualifiers, describeFormat, hasPointTable } from '../engine/generate';
+import { pickQualifiers, describeEvent, hasPointTable } from '../engine/generate';
 import { knockoutPlaces } from '../engine/bracket-view';
+import { matchCounts } from '../engine/display';
 import { planKnockout, applyPlan, KnockoutPlan } from '../engine/ko-plan';
 import { uid } from '../engine/types';
 import { Alert, Empty, Field, Page, Panel, StatusPill } from './kit';
-import { useT } from '../i18n';
+import { useT, num } from '../i18n';
 
 const FINISHED = new Set(['played', 'draw', 'walkover', 'overtime']);
 
@@ -63,7 +64,7 @@ export default function Standings() {
       participants: next.participants, groups: next.groups, matches: next.matches,
       audit: [...domain.audit, { id: uid('a'), at: new Date().toISOString(), action: 'knockout.seeded', detail: String(plan.qualifiers.length) }],
       resources: domain.resources ?? [],
-    }), `knockout.seed qualifiers=${plan.qualifiers.length}`);
+    }), `knockout.seed ${plan.qualifiers.length}`);
     setPlan(null);
     go('bracket');
   };
@@ -77,77 +78,94 @@ export default function Standings() {
   const koMs = domain.matches.filter(m => !m.groupId);
   const places = knockoutPlaces(koMs, id => (id ? names.get(id) ?? t('common.unknown') : ''));
   const rounds = plan ? [...new Set(plan.matches.map(m => m.round))].sort((a, b) => a - b) : [];
-  const played = domain.matches.filter(m => FINISHED.has(m.result.status)).length;
+  const counts = matchCounts(domain.matches);
+  const groupsOpen = domain.groups.reduce((n, g) => n + groupTotal(g.id) - groupDone(g.id), 0);
+  // Shown only where it decides something: a tie-break nobody can see looks like a mistake.
+  const buchholz = domain.tournament.format === 'swiss' && domain.tournament.rules.tiebreakOrder.includes('buchholz');
 
+  const finalPanel = (
+    <Panel title={t('st.finalTitle')} sub={t('st.finalSub')}>
+      {places.length === 0 ? (
+        <Empty
+          title={t('st.noChampionYet')}
+          hint={t('st.enterResultsFirst')}
+          action={<button className="btn primary" onClick={() => go('matches')}>{t('st.entry')}</button>}
+        />
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th className="num">{t('doc.place')}</th><th>{t('st.colWho')}</th></tr></thead>
+            <tbody>{places.map(p => (
+              <tr key={p.id} className={p.place === 1 ? 'champion' : ''}>
+                <td className="rank num">{p.place}</td>
+                <td className="name">{p.name}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
 
   return (
     <Page
-      title={t('st.titlePage')}
-      sub={t('bracket.subPlayed', { format: describeFormat(domain.tournament.format), played, total: domain.matches.length })}
-      actions={domain.tournament.archived
-        ? <span className="pill pill-info">{t('st.archivedPill')}</span>
-        : <button className="btn" onClick={finish}>{t('st.finish')}</button>}
+      title={t(points ? 'nav.standings' : 'st.finalTitle')}
+      sub={t('bracket.subPlayed', { format: describeEvent(domain.tournament), played: counts.played, total: counts.total })}
+      actions={domain.tournament.archived ? <span className="pill pill-info">{t('st.archivedPill')}</span> : undefined}
     >
       {err && <Alert tone="err" title={t('st.koNotCreated')}>{err}</Alert>}
 
+      {places.length > 0 && finalPanel}
+
       {isGroups && (
-        <Panel
-          title={t('st.groupsKo')}
-          sub={t('st.planSub')}
-          actions={<button className="btn primary" onClick={buildPlan} disabled={preview.length < 2}
-            title={preview.length < 2 ? t('st.needTwoQualifiers') : undefined}>{t('st.createKo')}</button>}
-        >
-          <div className="grid2">
-            <div>
-              {domain.groups.map(g => (
-                <div key={g.id} style={{ marginBottom: 14 }}>
-                  <div className="row" style={{ marginBottom: 6 }}>
-                    <b>{g.name}</b>
-                    <span className="muted">{groupDone(g.id)}/{groupTotal(g.id)} played</span>
-                  </div>
-                  <div className="table-wrap">
-                    <table>
-                      <thead><tr><th className="rank">#</th><th>{t('st.colWho')}</th><th className="num">P</th>
-                        <th className="num">W-D-L</th><th className="num">±</th><th className="num">{t('st.colPts')}</th><th /></tr></thead>
-                      <tbody>{(groupTables.get(g.id) ?? []).map(s => (
-                        <tr key={s.participantId} className={preview.some(q => q.participantId === s.participantId) ? 'selected' : ''}>
+        <Panel title={t('st.groupsTitle')} sub={t('st.groupsSub')}>
+          <div className="group-grid">
+            {domain.groups.map(g => (
+              <section key={g.id}>
+                <h4>{g.name} <span className="muted">{t('home.progress', { played: groupDone(g.id), total: groupTotal(g.id) })}</span></h4>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th className="rank">#</th><th>{t('st.colWho')}</th><th className="num" title={t('st.colPlayed')}>{t('st.abbrPlayed')}</th>
+                      <th className="num">{t('st.abbrWins')}-{t('st.abbrDraws')}-{t('st.abbrLosses')}</th><th className="num">±</th><th className="num">{t('st.colPts')}</th></tr></thead>
+                    <tbody>{(groupTables.get(g.id) ?? []).map(s => {
+                      const through = preview.some(q => q.participantId === s.participantId);
+                      return (
+                        <tr key={s.participantId} className={through ? 'selected' : ''} title={through ? t('st.advances') : undefined}>
                           <td className="rank">{s.rank}</td>
                           <td className="name">{names.get(s.participantId)}</td>
                           <td className="num">{s.played}</td>
                           <td className="num">{s.wins}-{s.draws}-{s.losses}</td>
                           <td className="num">{s.diff}</td>
-                          <td className="num"><b>{s.points}</b></td>
-                          <td>{preview.some(q => q.participantId === s.participantId)
-                            ? <span className="pill pill-ok">{t('st.advances')}</span> : null}</td>
+                          <td className="num"><b>{num(s.points)}</b></td>
                         </tr>
-                      ))}</tbody>
-                    </table>
-                  </div>
+                      );
+                    })}</tbody>
+                  </table>
                 </div>
-              ))}
-            </div>
-            <div>
-              <div className="grid2" style={{ gap: 10 }}>
-                <Field label={t('st.perGroup')} hint={t('st.perGroupHint')}>
-                  <input type="number" min={0} max={8} value={perGroup} onChange={e => setPerGroup(Number(e.target.value))} />
-                </Field>
-                <Field label={t('st.wildcards')} hint={t('st.wildcardsHint')}>
-                  <input type="number" min={0} max={8} value={wildcards} onChange={e => setWildcards(Number(e.target.value))} />
-                </Field>
-              </div>
-              <div style={{ marginTop: 12 }}>
-                <h4>{t('st.qualifiers')} ({preview.length})</h4>
-                {preview.length === 0
-                  ? <p className="f-hint">{t('st.needQualifiers')}</p>
-                  : <ol style={{ paddingLeft: 18, margin: '6px 0 0', fontSize: 13 }}>
-                    {preview.map(q => <li key={q.participantId}>{names.get(q.participantId)} <span className="muted">({q.points} pts)</span></li>)}
-                  </ol>}
-              </div>
-            </div>
+              </section>
+            ))}
           </div>
         </Panel>
       )}
 
+      {isGroups && !plan && (
+        <Panel title={t(koMs.length > 0 ? 'st.koRebuild' : 'st.groupsKo')} sub={t('st.planSub')}
+          actions={<button className={'btn' + (koMs.length > 0 ? '' : ' primary')} onClick={buildPlan} disabled={preview.length < 2 || groupsOpen > 0}>{t('st.createKo')}</button>}>
+          {groupsOpen > 0 && <p className="table-note">{t('st.groupsOpen', { n: groupsOpen })}</p>}
+          <div className="grid2">
+            <Field label={t('st.perGroup')} hint={t('st.perGroupHint')}>
+              <input type="number" min={0} max={8} value={perGroup} onChange={e => setPerGroup(Number(e.target.value))} />
+            </Field>
+            <Field label={t('st.wildcards')} hint={t('st.wildcardsHint')}>
+              <input type="number" min={0} max={8} value={wildcards} onChange={e => setWildcards(Number(e.target.value))} />
+            </Field>
+          </div>
+          <p className="table-note">
+            {preview.length === 0 ? t('st.needQualifiers')
+              : <><b>{t('st.qualifiers')} ({preview.length}):</b> {preview.map(q => names.get(q.participantId)).join(', ')}</>}
+          </p>
+        </Panel>
+      )}
 
       {plan && (
         <Panel
@@ -165,7 +183,7 @@ export default function Standings() {
           )}
           <div className="grid2">
             <div>
-              <h4>Who advances ({plan.qualifiers.length})</h4>
+              <h4>{t('st.qualifiers')} ({plan.qualifiers.length})</h4>
               <div className="table-wrap">
                 <table>
                   <thead><tr><th className="num">{t('common.seed')}</th><th>{t('st.colWho')}</th><th>{t('st.from')}</th><th className="num">{t('st.colPts')}</th></tr></thead>
@@ -174,13 +192,13 @@ export default function Standings() {
                       <td className="num">#{q.seed}</td>
                       <td className="name">{q.name}</td>
                       <td className="muted">{q.fromGroup}{q.groupRank ? ` (${q.groupRank})` : ''}</td>
-                      <td className="num">{q.points}</td>
+                      <td className="num">{num(q.points)}</td>
                     </tr>
                   ))}</tbody>
                 </table>
               </div>
               <p className="table-note">
-                Seeding is deterministic: points, wins, goal difference, goals scored, seed, name — then standard pairing.
+                {t('st.seedNote')}
               </p>
             </div>
             <div>
@@ -192,8 +210,8 @@ export default function Standings() {
                   {plan.matches.filter(m => m.round === r).map(m => (
                     <div className="bmatch" key={m.id}>
                       <div className="nm">
-                        <span>{m.homeId ? names.get(m.homeId) ?? t('common.unknown') : 'TBD'}</span>
-                        <span>{m.awayId ? names.get(m.awayId) ?? t('common.unknown') : 'TBD'}</span>
+                        <span>{m.homeId ? names.get(m.homeId) ?? t('common.unknown') : t('common.tbd')}</span>
+                        <span>{m.awayId ? names.get(m.awayId) ?? t('common.unknown') : t('common.tbd')}</span>
                       </div>
                     </div>
                   ))}
@@ -204,7 +222,7 @@ export default function Standings() {
         </Panel>
       )}
 
-      {points ? (
+      {points && !isGroups ? (
       <Panel title={t('st.ranking')} sub={t('st.rankingSub')}>
         {standings.length === 0 ? (
           <Empty
@@ -217,10 +235,11 @@ export default function Standings() {
             <table>
               <thead><tr>
                 <th className="rank">#</th><th>{t('st.colWho')}</th>
-                <th className="num" title={t('st.colPlayed')}>P</th><th className="num" title={t('st.colWins')}>W</th>
-                <th className="num" title={t('st.colDraws')}>D</th><th className="num" title={t('st.colLosses')}>L</th>
+                <th className="num" title={t('st.colPlayed')}>{t('st.abbrPlayed')}</th><th className="num" title={t('st.colWins')}>{t('st.abbrWins')}</th>
+                <th className="num" title={t('st.colDraws')}>{t('st.abbrDraws')}</th><th className="num" title={t('st.colLosses')}>{t('st.abbrLosses')}</th>
                 <th className="num" title={t('st.colScored')}>+</th><th className="num" title={t('st.colConceded')}>−</th>
-                <th className="num" title={t('st.colDiff')}>±</th><th className="num">{t('st.colPts')}</th>
+                <th className="num" title={t('st.colDiff')}>±</th>
+                {buchholz && <th className="num" title={t('st.colBuchholz')}>{t('st.abbrBuchholz')}</th>}<th className="num">{t('st.colPts')}</th>
               </tr></thead>
               <tbody>{standings.map(s => (
                 <tr key={s.participantId}>
@@ -229,36 +248,14 @@ export default function Standings() {
                   <td className="num">{s.played}</td><td className="num">{s.wins}</td>
                   <td className="num">{s.draws}</td><td className="num">{s.losses}</td>
                   <td className="num">{s.scored}</td><td className="num">{s.conceded}</td>
-                  <td className="num">{s.diff}</td><td className="num"><b>{s.points}</b></td>
+                  <td className="num">{s.diff}</td>{buchholz && <td className="num">{s.buchholz}</td>}<td className="num"><b>{num(s.points)}</b></td>
                 </tr>
               ))}</tbody>
             </table>
           </div>
         )}
       </Panel>
-      ) : (
-        <Panel title={t('st.finalTitle')} sub={t('st.finalSub')}>
-          {places.length === 0 ? (
-            <Empty
-              title={t('st.noChampionYet')}
-              hint={t('st.enterResultsFirst')}
-              action={<button className="btn primary" onClick={() => go('matches')}>{t('st.entry')}</button>}
-            />
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th className="num">{t('doc.place')}</th><th>{t('st.colWho')}</th></tr></thead>
-                <tbody>{places.map(p => (
-                  <tr key={p.place} className={p.place === 1 ? 'champion' : ''}>
-                    <td className="rank num">{p.place}</td>
-                    <td className="name">{p.name}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          )}
-        </Panel>
-      )}
+      ) : !isGroups && places.length === 0 ? finalPanel : null}
 
       <div className="footbar">
         <span className="muted">
@@ -267,8 +264,9 @@ export default function Standings() {
             : t('st.finishedNote')}
         </span>
         <span className="sp" />
-        <button className="btn" onClick={() => go('matches')}>{t('st.entry')}</button>
-        {!domain.tournament.archived && <button className="btn" onClick={finish}>{t('st.finish')}</button>}
+        {domain.tournament.archived
+          ? <button className="btn" onClick={() => update(d => ({ ...d, tournament: { ...d.tournament, archived: false } }), 'tournament.reopened')}>{t('st.reopen')}</button>
+          : <button className="btn" onClick={finish}>{t('st.finish')}</button>}
         <button className="btn primary" onClick={() => go('export')}>{t('st.exportPrint')}</button>
       </div>
     </Page>

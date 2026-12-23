@@ -1,10 +1,18 @@
 import { Match, MatchResult, Participant, RuleSet, Id, SlotSource } from './types';
-import { mkMatch, nextPow2, orderParticipants, decidedWinner } from './pairings';
+import { bracketPairs, mkMatch, nextPow2, orderParticipants } from './pairings';
+import { recomputeBracket } from './recompute';
 import { t } from '../i18n';
 
 /** Stable ids for the grand final pair, so no logic has to read a round *name*. */
+/** Played before the grand final, so it sorts before it. */
+export const THIRD_PLACE_ROUND = 899;
 export const GF_ROUND = 900;
 export const GF_RESET_ROUND = 901;
+
+/** The reset nobody has to play: the winners-bracket side won the grand final. */
+export function isDormantReset(m: Match): boolean {
+  return m.round === GF_RESET_ROUND && m.bracket?.kind === 'final' && m.result.status === 'tbd';
+}
 
 export function wName(r: number, total: number): string {
   const rem = total - r + 1;
@@ -30,16 +38,9 @@ export function genDoubleElim(ps: Participant[], rules: RuleSet): DoubleElimPlan
   const W = Math.log2(size);
   const matches: Match[] = [];
   // --- winners bracket ---
-  const byes = size - n;
-  const byePlayers = ordered.slice(0, byes);
-  const playing = ordered.slice(byes);
   const wByRound: Match[][] = [];
-  const w1: Match[] = [];
-  for (let i = 0; i < playing.length / 2; i++) {
-    const a = playing[i], b = playing[playing.length - 1 - i];
-    if (a && b) w1.push(tagW(mkMatch(1, wName(1, W), a.id, b.id), a.id, b.id));
-  }
-  for (const p of byePlayers) w1.push(tagW(mkMatch(1, wName(1, W), p.id, null), p.id, null));
+  const w1: Match[] = bracketPairs(ordered).map(([a, b]) =>
+    tagW(mkMatch(1, wName(1, W), a.id, b?.id ?? null), a.id, b?.id ?? null));
   wByRound[1] = w1;
   matches.push(...w1);
   for (let r = 2; r <= W; r++) {
@@ -137,11 +138,20 @@ export function genDoubleElim(ps: Participant[], rules: RuleSet): DoubleElimPlan
   // resolves as a rematch instead of a permanently-TBD slot.
   gf.bracket = { kind: 'final', srcHome: wChamp ? { w: wChamp.id } : null, srcAway: lChamp ? { w: lChamp.id } : (wChamp ? { l: wChamp.id } : null) };
   matches.push(gf);
-  const reset = mkMatch(GF_RESET_ROUND, t('round.grandFinalReset'), null, null);
-  reset.bracket = { kind: 'final', srcHome: null, srcAway: null }; // resolved only if L-side wins GF1
-  matches.push(reset);
-  void decidedWinner;
-  return { matches, wbRounds: W };
+  // Files written before the ending could be chosen always had the reset.
+  const ending = rules.doubleElimEnding ?? 'double';
+  if (ending === 'double') {
+    const reset = mkMatch(GF_RESET_ROUND, t('round.grandFinalReset'), null, null);
+    reset.bracket = { kind: 'final', srcHome: null, srcAway: null }; // resolved only if L-side wins GF1
+    matches.push(reset);
+  }
+  const lSemi = lByRound[maxL - 1];
+  if (ending === 'thirdPlace' && lChamp && lSemi?.length === 1) {
+    const third = mkMatch(THIRD_PLACE_ROUND, t('bracket.thirdPlace'), null, null);
+    third.bracket = { kind: 'final', srcHome: { l: lChamp.id }, srcAway: { l: lSemi[0].id } };
+    matches.push(third);
+  }
+  return { matches: recomputeBracket(matches), wbRounds: W };
 }
 
 function tagW(m: Match, a: Id | null, b: Id | null): Match {

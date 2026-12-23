@@ -85,8 +85,10 @@ describe('standings document', () => {
 
   it('orders by points, so the leader is first once results are entered', () => {
     const { participants, matches } = rr(['Lions', 'Tigers', 'Bears']);
-    const first2 = matches.filter(m => m.result.status === 'scheduled').slice(0, 2);
-    const m = first2.reduce((acc, x) => play(acc, x.id, 3, 0), matches);
+    // Lions win both of their matches; their free round adds neither a game nor points.
+    const lions = participants[0].id;
+    const m = matches.filter(x => x.result.status === 'scheduled' && [x.homeId, x.awayId].includes(lions))
+      .reduce((acc, x) => play(acc, x.id, x.homeId === lions ? 3 : 0, x.homeId === lions ? 0 : 3), matches);
     const s = section(buildReport(input({ participants, matches: m }), 'standings'), 'standings');
     const leader = s.rows![0];
     expect(leader[2]).toBe(2);  // played
@@ -269,8 +271,16 @@ it('prints the bracket in the document (no round tables)', () => {
     const m = playAll(matches);
     const report = buildReport(input({ tournament: t({ format: 'single-elimination' }), participants, matches: m }), 'bracket');
     const champ = section(report, 'champion');
-    expect(champ.rows![0][0]).toBe('Champion');
-    expect(participants.some(p => p.name === champ.rows![0][1])).toBe(true);
+    const final = m.find(x => x.round === 2)!;
+    expect(champ.rows![0]).toEqual([1, participants.find(p => p.id === final.result.winnerId)!.name]);
+  });
+
+  it('keeps the draw order on paper, whatever the ids and the timetable say', () => {
+    const { participants, matches } = ko(['Lions', 'Tigers', 'Bears', 'Wolves', 'Foxes', 'Owls', 'Hawks', 'Boars']);
+    const late = matches.map((x, i) => ({ ...x, scheduledAt: x.round === 1 ? `2026-07-04T1${9 - i}:00:00.000Z` : null }));
+    const html = section(buildReport(input({ tournament: t({ format: 'single-elimination' }), participants, matches: late }), 'bracket'), 'bracket').bracket!;
+    const at = late.filter(x => x.round === 1).map(x => html.indexOf(`>${participants.find(p => p.id === x.homeId)!.name}<`));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
   });
 
   it('prints no bracket for a format without a knockout stage', () => {
@@ -302,7 +312,7 @@ describe('group document', () => {
     expect(report.sections.map(s => s.id)).toEqual([
       'group-gA-table', 'group-gA-matches', 'group-gB-table', 'group-gB-matches', 'qualifiers',
     ]);
-    expect(report.sections[0].title).toBe('Group A — standings');
+    expect(report.sections[0].title).toBe('Group A — Standings');
     expect(report.sections[2].pageBreakBefore).toBe(true); // clean page per group
     // Group A's table only contains Group A's teams.
     const names = section(report, 'group-gA-table').rows!.map(r => String(r[1]));
@@ -480,3 +490,25 @@ describe('CSV export', () => {
 
 
 
+
+describe('personalisation of a document', () => {
+  const branding = {
+    accent1: '#111111', accent2: '#222222', background: '#333333', ink: '#444444', muted: '#555555', line: '#666666', surface: '#777777',
+    notes: 'first line\nsecond line',
+    regulation: { title: '', body: `<p>${'x'.repeat(9000)}</p>`, includeInDocs: true },
+  };
+  it('uses every colour that can be chosen, and keeps line breaks and long rules', () => {
+    const html = renderReportHtml(buildReport(input({ branding }), 'standings'));
+    const css = html.slice(html.indexOf('</title>'), html.indexOf('</head>'));
+    for (const [name, hex] of [['accent1', '#111111'], ['accent2', '#222222'], ['bg', '#333333'], ['ink', '#444444'], ['muted', '#555555'], ['line', '#666666'], ['surface', '#777777']]) {
+      expect(css).toContain(`--${name}: ${hex}`);
+      expect(css, name).toContain(`var(--${name})`);
+    }
+    expect(html).toContain('first line\nsecond line');
+    expect(html).toContain('x'.repeat(9000));
+  });
+  it('names files in plain letters of the event', () => {
+    const report = buildReport(input({ branding: { eventTitle: 'Żółty Puchar Łodzi' } }), 'standings');
+    expect(reportFileName(report, '.pdf')).toBe('zolty-puchar-lodzi-standings.pdf');
+  });
+});

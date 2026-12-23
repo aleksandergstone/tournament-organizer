@@ -6,7 +6,9 @@ import { resourcesOf } from '../engine/model';
 
 import { detectConflicts, suggestSlots, toEntries, DEFAULT_DURATION_MIN } from '../engine/schedule';
 import { ResourceKind, uid } from '../engine/types';
-import { Alert, Empty, Field, Page, Panel, Segmented } from './kit';
+import { isDormantReset } from '../engine/double';
+import { PLAYED } from '../engine/display';
+import { Alert, Empty, Field, NumberInput, Page, Panel, Segmented, StatusPill } from './kit';
 import { useT, type Dict } from '../i18n';
 
 const KINDS: ResourceKind[] = ['court', 'table', 'station', 'board', 'lane', 'other'];
@@ -29,7 +31,7 @@ export default function Schedule() {
   const names = useMemo(() => new Map(domain.participants.map(p => [p.id, p.name])), [domain.participants]);
   const pn = (id: string | null) => (id ? names.get(id) ?? t('common.unknown') : t('common.tbd'));
   const matchName = (m: typeof domain.matches[number]) =>
-    `${m.roundName}: ${pn(m.homeId)} vs ${pn(m.awayId)}`;
+    `${m.roundName}: ${pn(m.homeId)} – ${pn(m.awayId)}`;
 
   const [name, setName] = useState('');
   /**
@@ -41,16 +43,26 @@ export default function Schedule() {
   const kind = chosenKind ?? 'court';
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
-  const [dayStart, setDayStart] = useState(() => toLocalInput(null));
+  // The event's own first day at nine, or the next full hour when it has no date.
+  const [dayStart, setDayStart] = useState(() => {
+    const first = domain.tournament.dates.start;
+    const d = first ? new Date(`${first.slice(0, 10)}T09:00`) : new Date(Date.now() + 3_600_000);
+    d.setMinutes(0, 0, 0);
+    return toLocalInput(d.toISOString());
+  });
+  const [dayEnd, setDayEnd] = useState('20:00');
+  const [minutes, setMinutes] = useState(domain.tournament.rules.matchLengthMin || DEFAULT_DURATION_MIN);
   const [onlyFree, setOnlyFree] = useState(false);
 
-  const conflicts = useMemo(() => detectConflicts(domain.matches, resources), [domain.matches, resources]);
+  const conflicts = useMemo(() => detectConflicts(domain.matches, resources, names), [domain.matches, resources, names]);
   const entries = useMemo(() => toEntries(domain.matches, resources), [domain.matches, resources]);
-  const playable = useMemo(() => domain.matches.filter(m => m.result.status !== 'bye'
+  const playable = useMemo(() => domain.matches.filter(m => m.result.status !== 'bye' && !isDormantReset(m)
     && ((m.homeId && m.awayId) || m.result.status === 'tbd')), [domain.matches]);
-  const unscheduled = useMemo(() => playable.filter(m => !m.scheduledAt), [playable]);
+  const unscheduled = useMemo(() => playable.filter(m => !m.scheduledAt && !PLAYED.has(m.result.status)), [playable]);
+  const days = new Set(entries.map(e => new Date(e.start!).toDateString())).size;
   const scheduledById = new Map(entries.map(e => [e.matchId, e]));
   const rows = onlyFree ? unscheduled : playable;
+
 
   const addResource = () => {
     const n = name.trim();
@@ -66,18 +78,8 @@ export default function Schedule() {
     update(d => ({
       ...d,
       resources: (d.resources ?? []).filter(r => r.id !== id),
-      matches: d.matches.map(m => (m.resourceId === id ? { ...m, resourceId: null } : m)),
+      matches: d.matches.map(m => (m.resourceId === id ? { ...m, resourceId: null, venue: null } : m)),
     }), `resource.remove ${n}`);
-  };
-  const assign = (matchId: string, resourceId: string, startIso: string, durationMin: number) => {
-    const res = resources.find(r => r.id === resourceId);
-    update(d => ({
-      ...d,
-      matches: d.matches.map(m => (m.id === matchId ? {
-        ...m, resourceId, venue: res?.name ?? m.venue ?? null,
-        scheduledAt: startIso, durationMin: durationMin > 0 ? durationMin : null,
-      } : m)),
-    }), `schedule.assign ${matchId}`);
   };
   const clearSlot = (matchId: string) => {
     update(d => ({ ...d, matches: d.matches.map(m => (m.id === matchId ? { ...m, scheduledAt: null } : m)) }), `schedule.clear ${matchId}`);
@@ -85,12 +87,17 @@ export default function Schedule() {
   const patch = (matchId: string, p: Record<string, unknown>, msg2: string) =>
     update(d => ({ ...d, matches: d.matches.map(m => (m.id === matchId ? { ...m, ...p } : m)) }), msg2);
 
+  const clearAll = () => {
+    if (settings.confirmDestructive && !window.confirm(t('sch.confirmClearAll'))) return;
+    setMsg('');
+    update(d => ({ ...d, matches: d.matches.map(m => ({ ...m, scheduledAt: null, resourceId: null, venue: null, durationMin: null })) }), 'schedule.clear all');
+  };
   const autoFill = () => {
     if (resources.length === 0) { setErr(t('sch.errNoPlaces')); return; }
     if (unscheduled.length === 0) { setMsg(t('sch.msgAllScheduled')); setErr(''); return; }
     const plan = suggestSlots(domain.matches, resources, {
       dayStart: new Date(dayStart).toISOString(),
-      defaultDurationMin: DEFAULT_DURATION_MIN,
+      dayEnd, defaultDurationMin: minutes,
     });
     if (plan.length === 0) { setErr(t('sch.errNoSlot')); return; }
     setErr(''); setMsg(t(plan.length === 1 ? 'sch.autofilledOne' : 'sch.autofilled', { n: plan.length }));
@@ -123,7 +130,7 @@ export default function Schedule() {
       {/* The discipline's own word for a place: courts, tables, boards or starts.
           The sub-line stays neutral, because it explains what the list is for
           rather than naming it. */}
-      <Panel title={t('doc.place')} sub={t('sch.placesSub')}>
+      <Panel title={t('sch.places')} sub={t('sch.placesSub')}>
         <div className="row">
           <input className="search" style={{ maxWidth: 240 }} value={name} onChange={e => setName(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && addResource()} placeholder={t('sch.placePlaceholder')} aria-label={t('sch.placeName')} />
@@ -157,17 +164,23 @@ export default function Schedule() {
       </Panel>
 
       {resources.length > 0 && (
-        <Panel title={t('sch.planned')} sub={t('sch.minutesPerMatch', { n: DEFAULT_DURATION_MIN })}>
+        <Panel title={t('sch.planned')} sub={t('sch.planRule')}>
           <div className="row">
             <Field label={t('sch.dayStart')}>
               <input type="datetime-local" value={dayStart} onChange={e => setDayStart(e.target.value)} />
             </Field>
-            <span className="sp" />
+            <Field label={t('sch.dayEnd')}>
+              <input type="time" value={dayEnd} onChange={e => setDayEnd(e.target.value)} />
+            </Field>
+            <Field label={t('sch.minutes')}>
+              <NumberInput min={5} step={5} style={{ width: 110 }} value={minutes} onChange={setMinutes} />
+            </Field>
+          </div>
+          <div className="row" style={{ marginTop: 12 }}>
             <button className="btn primary" onClick={autoFill} disabled={unscheduled.length === 0}>
               {t('sch.fillSlots', { n: unscheduled.length })}
             </button>
-
-
+            {entries.length > 0 && <button className="btn quiet" onClick={clearAll}>{t('sch.clearAll')}</button>}
           </div>
           <p className="table-note">
             {unscheduled.length === 0
@@ -208,12 +221,10 @@ export default function Schedule() {
                     <select value={m.resourceId ?? ''} aria-label={t('sch.placeFor', { home: pn(m.homeId), away: pn(m.awayId) })}
                       onChange={ev => {
                         const v = ev.target.value;
-                        if (!v) { patch(m.id, { resourceId: null }, `schedule.unassign ${m.id}`); return; }
-                        const start = m.scheduledAt
-                          ?? new Date(new Date(dayStart).getTime() + entries.length * DEFAULT_DURATION_MIN * 60_000).toISOString();
-                        assign(m.id, v, start, m.durationMin ?? DEFAULT_DURATION_MIN);
+                        patch(m.id, { resourceId: v || null, venue: resources.find(r => r.id === v)?.name ?? null },
+                          v ? `schedule.assign ${m.id}` : `schedule.unassign ${m.id}`);
                       }}>
-                      <option value="">— none —</option>
+                      <option value="">{t('sch.none')}</option>
                       {resources.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                     </select>
                   </td>
@@ -222,20 +233,19 @@ export default function Schedule() {
                       value={m.scheduledAt ? toLocalInput(m.scheduledAt) : ''}
                       onChange={ev => {
                         if (!ev.target.value) { patch(m.id, { scheduledAt: null }, `schedule.time ${m.id}`); return; }
-                        const iso = new Date(ev.target.value).toISOString();
-                        if (m.resourceId) assign(m.id, m.resourceId, iso, m.durationMin ?? DEFAULT_DURATION_MIN);
-                        else patch(m.id, { scheduledAt: iso }, `schedule.time ${m.id}`);
+                        patch(m.id, { scheduledAt: new Date(ev.target.value).toISOString() }, `schedule.time ${m.id}`);
                       }} />
                   </td>
                   <td className="num">
-                    <input type="number" min={5} step={5} style={{ width: 72, textAlign: 'right' }} aria-label={t('common.duration')}
+                    <NumberInput min={5} step={5} style={{ width: 72, textAlign: 'right' }} aria-label={t('common.duration')}
                       value={m.durationMin ?? DEFAULT_DURATION_MIN}
-                      onChange={ev => patch(m.id, { durationMin: Number(ev.target.value) || DEFAULT_DURATION_MIN }, `schedule.duration ${m.id}`)} />
+                      onChange={n => patch(m.id, { durationMin: n }, `schedule.duration ${m.id}`)} />
                   </td>
                   <td className="actions">
                     {scheduledById.has(m.id)
                       ? <button className="btn sm quiet" onClick={() => clearSlot(m.id)}>{t('sch.clearTime')}</button>
-                      : <span className="muted" style={{ fontSize: 12 }}>{t('sch.notScheduled')}</span>}
+                      : PLAYED.has(m.result.status) ? <StatusPill status={m.result.status} />
+                        : <span className="muted" style={{ fontSize: 12 }}>{t('sch.notScheduled')}</span>}
                   </td>
                 </tr>
               ))}</tbody>
@@ -254,7 +264,7 @@ export default function Schedule() {
                 if (!m) return null;
                 return (
                   <tr key={e.matchId}>
-                    <td className="name">{new Date(e.start!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                    <td className="name nowrap">{new Date(e.start!).toLocaleString([], { ...(days > 1 ? { day: 'numeric', month: 'numeric' } as const : {}), hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="muted">{e.resourceName || '—'}</td>
                     <td>{matchName(m)}</td>
                     <td className="num muted">{e.durationMin}′</td>

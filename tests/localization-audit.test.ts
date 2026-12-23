@@ -56,9 +56,9 @@ describe('the history panel speaks the organizer’s language', () => {
     expect(new Set(labels).size).toBe(LOCALES.length);
   });
 
-  it('keeps the name or the count as the detail, not in the sentence', async () => {
+  it('says the name or the count once', async () => {
     await setLocale('en');
-    expect(describeAudit('participant.add Anna').detail).toBe('Anna');
+    expect(describeAudit('participant.add Anna')).toEqual({ label: 'Participant added: Anna', detail: '' });
     // The count is already in the sentence, so the detail column stays empty.
     expect(describeAudit('structure.generate 7').detail).toBe('');
     expect(describeAudit('structure.generate 7').label).toContain('7');
@@ -78,9 +78,10 @@ describe('the history panel speaks the organizer’s language', () => {
     for (const src of sources()) {
       for (const m of src.matchAll(/update\([^,]*,\s*'([a-z][a-z.-]*)/g)) written.add(m[1].split(' ')[0]);
       for (const m of src.matchAll(/action:\s*'([a-z][a-z.-]*)/g)) written.add(m[1]);
+      for (const m of src.matchAll(/`([a-z]+\.[a-z-]+) \$\{/g)) written.add(m[1]);
     }
-    written.delete('knockout.seed');
     for (const token of written) {
+      if (token.startsWith('schedule.')) { expect(describeAudit(`${token} m1`).label).not.toContain('schedule.'); continue; }
       expect(KNOWN_AUDIT_ACTIONS, `action "${token}" has no sentence`).toContain(token);
     }
   });

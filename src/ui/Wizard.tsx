@@ -4,13 +4,13 @@ import { useState } from 'react';
 import { validateTournament, ValidationIssue } from '../engine/validate';
 import { adaptRulesToFormat, validateModeSetup, visibleGroups } from '../engine/mode-info';
 import { applyPreset, type Preset } from '../engine/presets';
-import { uid, nowIso } from '../engine/types';
+import { nowIso } from '../engine/types';
 import { describeFormat } from '../engine/generate';
 import { Alert, Collapse, Field, Page, Panel, StepBar } from './kit';
 import {
-  Glossary, ModeExplainer, ModePicker, PresetPicker, PreviewWarning, SettingsForMode,
-  SetupSummary, StructurePreviewBox,
+  ModeExplainer, ModePicker, PresetPicker, PreviewWarning, SettingsForMode, SetupSummary,
 } from './modes';
+import { blankTournament } from '../engine/model';
 import { useT } from '../i18n';
 
 /**
@@ -23,9 +23,9 @@ import { useT } from '../i18n';
  * exactly what the generators will do later.
  */
 export default function Wizard() {
-  const { domain, newProject, go } = useApp();
+  const { newProject, go } = useApp();
   const t = useT();
-  const [f, setF] = useState({ ...domain.tournament, name: domain.tournament.name || '', sport: domain.tournament.sport || 'Football' });
+  const [f, setF] = useState(() => ({ ...blankTournament(), sport: t('wizard.defaultSport') }));
   const [issues, setIssues] = useState<ValidationIssue[]>([]);
   const set = (k: string, v: unknown) => setF(s => ({ ...s, [k]: v }));
   const setRules = (patch: Partial<RuleSet>) => setF(s => ({ ...s, rules: { ...s.rules, ...patch } }));
@@ -41,7 +41,12 @@ export default function Wizard() {
       format,
       // The format decides the draw rule, so it follows the format. Everything
       // else the organizer set stays exactly as it was.
-      rules: { ...s.rules, ...adaptRulesToFormat(format, s.rules) },
+      rules: {
+        ...s.rules, ...adaptRulesToFormat(format, s.rules),
+        // Swiss players meet different opponents, so level points are split by how strong those were.
+        ...(format === 'swiss' && !s.rules.tiebreakOrder.includes('buchholz')
+          ? { tiebreakOrder: ['points', 'buchholz', ...s.rules.tiebreakOrder.filter(k => k !== 'points')] as RuleSet['tiebreakOrder'] } : {}),
+      },
       // A mode for individuals is a mode played without team wording.
       individualOrTeam: format === 'individual-match' ? 'individual' : s.individualOrTeam,
     }));
@@ -63,9 +68,9 @@ export default function Wizard() {
   });
 
   const submit = () => {
-    const t = { ...f, id: f.id.startsWith('t_') ? f.id : uid('t'), createdAt: f.createdAt || nowIso(), updatedAt: nowIso(), archived: false };
+    const t = { ...f, updatedAt: nowIso() };
     const bad = validateTournament(t);
-    if (bad.length) { setIssues(bad); return; }
+    if (bad.length) { setIssues(bad); window.scrollTo({ top: 0 }); return; }
     newProject(t);
   };
   return (
@@ -83,10 +88,10 @@ export default function Wizard() {
           <Field label={t('wizard.name')} required error={errOf('name')}>
             <input value={f.name} onChange={e => set('name', e.target.value)} placeholder={t('wizard.namePlaceholder')} autoFocus />
           </Field>
-          <Field label={t('wizard.sport')} required error={errOf('sport')} hint={t('wizard.sportHint')}>
+          <Field label={t('wizard.sport')} required error={errOf('sport')}>
             <input value={f.sport} onChange={e => set('sport', e.target.value)} />
           </Field>
-          <Field label={t('wizard.competingAs')} hint={t('wizard.competingHint')}>
+          <Field label={t('wizard.competingAs')}>
             <select value={f.individualOrTeam} onChange={e => set('individualOrTeam', e.target.value)}>
               <option value="team">{t('wizard.teams')}</option>
               <option value="individual">{t('wizard.individual')}</option>
@@ -96,34 +101,6 @@ export default function Wizard() {
             <input type="number" min={2} value={f.participantCountExpected ?? ''}
               onChange={e => set('participantCountExpected', e.target.value ? Number(e.target.value) : null)} />
           </Field>
-        </div>
-      </Panel>
-
-
-
-      <Panel title={t('mode.pickTitle')} sub={t('mode.pickSub')}>
-        <ModePicker value={f.format} onChange={pickFormat} excludeSailing />
-        <ModeExplainer format={f.format} rules={f.rules} count={count} />
-      </Panel>
-
-      <Panel title={t('mode.presetsTitle')} sub={t('mode.presetsSub')}>
-        <PresetPicker format={f.format} rules={f.rules} onApply={p => applyPreset(f.rules, p)} />
-      </Panel>
-
-      <div className="section-head">
-        <h2>{t('mode.settingsTitle')}</h2>
-      </div>
-      <SettingsForMode
-        format={f.format} rules={f.rules} set={setRules} count={count}
-        groups={visibleGroups(f.format)} issues={liveIssues} />
-
-      <Panel title={t('mode.generateTitle')} sub={t('mode.generateSub')}>
-        <PreviewWarning format={f.format} rules={f.rules} count={count} />
-        <StructurePreviewBox format={f.format} count={count} rules={f.rules} />
-      </Panel>
-
-      <Collapse title={t('wizard.whenWhere')} sub={t('wizard.whenWhereSub')} className="mode-advanced">
-        <div className="grid3">
           <Field label={t('wizard.startDate')} error={errOf('dates')}>
             <input type="date" value={f.dates.start ?? ''} onChange={e => set('dates', { ...f.dates, start: e.target.value || null })} />
           </Field>
@@ -134,12 +111,30 @@ export default function Wizard() {
             <input value={f.location ?? ''} onChange={e => set('location', e.target.value)} placeholder={t('wizard.venuePlaceholder')} />
           </Field>
         </div>
-      </Collapse>
-
-      <Panel title={t('mode.summaryTitle')}>
-        <SetupSummary format={f.format} rules={f.rules} count={count} />
       </Panel>
-      <Glossary format={f.format} />
+
+      <Panel title={t('mode.pickTitle')}>
+        <ModePicker value={f.format} onChange={pickFormat} excludeSailing />
+        <ModeExplainer format={f.format} rules={f.rules} count={count} />
+      </Panel>
+
+      <Panel title={t('mode.generateTitle')} sub={t('wizard.previewSub')}>
+        <PreviewWarning format={f.format} rules={f.rules} count={count} />
+        <SetupSummary format={f.format} rules={f.rules} count={count} />
+        {liveIssues.length > 0 && (
+          <Alert tone="warn" title={t('rules.checkRules')}>{liveIssues.map((i, k) => <div key={k}>{i.message}</div>)}</Alert>
+        )}
+        {/* The defaults run a normal event, and every one of these can be changed later
+            on the Rules screen, so they wait here until someone wants them. */}
+        <Collapse title={t('mode.presetsTitle')} sub={t('mode.presetsSub')}>
+          <PresetPicker format={f.format} rules={f.rules} onApply={usePreset} />
+        </Collapse>
+        <Collapse title={t('mode.settingsTitle')} sub={t('wizard.rulesSub')}>
+          <SettingsForMode
+            format={f.format} rules={f.rules} set={setRules} count={count}
+            groups={visibleGroups(f.format)} issues={liveIssues} />
+        </Collapse>
+      </Panel>
 
       <div className="footbar">
         <span className="muted">

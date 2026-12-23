@@ -16,6 +16,7 @@
 // After merging, bracket slots are re-derived so a received result can never
 // leave a stale pairing behind.
 import { ProjectFile } from './types';
+import { sailingPart } from './model';
 import { recomputeBracket } from './recompute';
 import { t } from '../i18n';
 
@@ -31,7 +32,9 @@ export interface SyncPayload {
 }
 
 export function makePayload(project: ProjectFile, at: string = new Date().toISOString()): SyncPayload {
-  return { app: 'tournament-organizer', kind: SYNC_KIND, protocol: SYNC_VERSION, at, project };
+  // Anyone on the network can read this payload, so the keys to the public page stay home.
+  const { publishToken: _token, publishOwnerKey: _key, ...settings } = project.settings;
+  return { app: 'tournament-organizer', kind: SYNC_KIND, protocol: SYNC_VERSION, at, project: { ...project, settings } };
 }
 
 export type ParsedPayload = { ok: true; payload: SyncPayload } | { ok: false; error: string };
@@ -104,6 +107,7 @@ export function mergeProjects(local: ProjectFile, remote: ProjectFile): MergeRes
     participants: structureFromRemote ? remote.participants : local.participants,
     groups: structureFromRemote ? remote.groups : local.groups,
     resources: structureFromRemote ? (remote.resources ?? []) : (local.resources ?? []),
+    ...sailingPart(structureFromRemote ? remote : local),
     matches: mergedMatches,
     audit,
   };

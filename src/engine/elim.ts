@@ -1,5 +1,5 @@
 import { Match, Participant, RuleSet } from './types';
-import { mkMatch, nextPow2, orderParticipants, roundNameElim } from './pairings';
+import { bracketPairs, mkMatch, nextPow2, orderParticipants, roundNameElim } from './pairings';
 import { recomputeBracket } from './recompute';
 
 export function genSingleElim(ps: Participant[], rules: RuleSet, opts?: { order?: 'given' }): { matches: Match[] } {
@@ -12,23 +12,11 @@ export function genSingleElim(ps: Participant[], rules: RuleSet, opts?: { order?
   const size = nextPow2(n);
   const totalRounds = Math.log2(size);
   const matches: Match[] = [];
-  const byes = size - n;
-  const byePlayers = ordered.slice(0, byes);
-  const playing = ordered.slice(byes);
-  const r1: Match[] = [];
-  for (let i = 0; i < playing.length / 2; i++) {
-    const a = playing[i], b = playing[playing.length - 1 - i];
-    if (a && b) {
-      const m = mkMatch(1, roundNameElim(1, totalRounds), a.id, b.id);
-      m.bracket = { kind: 'winners', manual: true, srcHome: { seed: a.id }, srcAway: { seed: b.id }, eliminatedOnLoss: true };
-      r1.push(m);
-    }
-  }
-  for (const p of byePlayers) {
-    const m = mkMatch(1, roundNameElim(1, totalRounds), p.id, null);
-    m.bracket = { kind: 'winners', manual: true, srcHome: { seed: p.id }, srcAway: { seed: null }, eliminatedOnLoss: true };
-    r1.push(m);
-  }
+  const r1: Match[] = bracketPairs(ordered).map(([a, b]) => {
+    const m = mkMatch(1, roundNameElim(1, totalRounds), a.id, b?.id ?? null);
+    m.bracket = { kind: 'winners', manual: true, srcHome: { seed: a.id }, srcAway: { seed: b?.id ?? null }, eliminatedOnLoss: true };
+    return m;
+  });
   matches.push(...r1);
   let prev = r1;
   for (let r = 2; r <= totalRounds; r++) {

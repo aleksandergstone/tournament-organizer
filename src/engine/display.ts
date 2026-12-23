@@ -1,6 +1,7 @@
 // Display Mode model — what a projector / hall screen should show right now.
 // Pure: takes the current state, returns exactly what to render. No I/O, no timers.
 import { Match, StandingRow } from './types';
+import { isDormantReset } from './double';
 import { t } from '../i18n';
 
 export type DisplayStatus = 'live' | 'waiting' | 'complete';
@@ -31,7 +32,14 @@ export interface DisplayModel {
 }
 
 const OPEN: ReadonlySet<Match['result']['status']> = new Set(['scheduled', 'unfinished', 'interrupted']);
-const PLAYED: ReadonlySet<Match['result']['status']> = new Set(['played', 'draw', 'walkover', 'overtime']);
+export const PLAYED: ReadonlySet<Match['result']['status']> = new Set(['played', 'draw', 'walkover', 'overtime']);
+
+/** How far the event is. A bye and an unneeded deciding final are not matches anyone plays. */
+export function matchCounts(matches: Match[]): { total: number; played: number; open: number } {
+  const real = matches.filter(m => m.result.status !== 'bye' && !isDormantReset(m));
+  const played = real.filter(m => PLAYED.has(m.result.status)).length;
+  return { total: real.length, played, open: real.length - played };
+}
 
 /** Open matches with both sides known, in "what happens next" order. */
 export function upcomingOrder(matches: Match[]): Match[] {
@@ -51,8 +59,8 @@ function toCard(m: Match, names: Map<string, string>): DisplayMatch {
   return {
     id: m.id,
     roundName: m.roundName,
-    home: m.homeId ? names.get(m.homeId) ?? 'Unknown' : 'TBD',
-    away: m.awayId ? names.get(m.awayId) ?? 'Unknown' : 'TBD',
+    home: m.homeId ? names.get(m.homeId) ?? t('common.unknown') : t('common.tbd'),
+    away: m.awayId ? names.get(m.awayId) ?? t('common.unknown') : t('common.tbd'),
     homeScore: m.result.homeScore,
     awayScore: m.result.awayScore,
     status: m.result.status,
@@ -72,13 +80,13 @@ export function buildDisplay(input: {
   const { matches, names, standings, updatedAt } = input;
   const order = upcomingOrder(matches);
   const playedCount = matches.filter(m => PLAYED.has(m.result.status)).length;
-  const totalCount = matches.filter(m => (m.homeId && m.awayId) || m.result.status === 'tbd').length;
+  const totalCount = matches.filter(m => (m.homeId && m.awayId) || (m.result.status === 'tbd' && !isDormantReset(m))).length;
 
   let status: DisplayStatus;
   let statusLabel: string;
   if (order.length > 0) {
     status = 'live';
-    statusLabel = order[0].result.status === 'scheduled' ? t('disp.statusUpNext') : t('disp.statusInProgress');
+    statusLabel = playedCount === 0 && order[0].result.status === 'scheduled' ? t('disp.statusUpNext') : t('disp.statusInProgress');
   } else if (totalCount > 0 && playedCount >= totalCount) {
     status = 'complete';
     statusLabel = t('disp.statusComplete');

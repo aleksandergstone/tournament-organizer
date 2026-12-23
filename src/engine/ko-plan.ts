@@ -60,7 +60,7 @@ export function planKnockout(input: {
   const koMatches = ko.matches.map(m => ({
     ...m,
     round: m.round + roundOffset,
-    roundName: `KO ${m.roundName}`,
+    roundName: m.roundName,
   }));
 
   const byPick = new Map(picks.map(p => [p.participantId, p]));
