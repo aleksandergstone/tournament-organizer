@@ -100,13 +100,19 @@ build, plus a Windows package build uploaded as a workflow artifact.
 
 ### The Android build (added alongside the desktop ones)
 
-The phone app is **not** produced by the release workflow — it needs the Android toolchain, so
-it is built and attached by hand:
+The release workflow builds and signs the APK when the repository has the signing key as a
+secret (*Settings → Secrets and variables → Actions*):
+
+- `ANDROID_KEYSTORE_BASE64` — the keystore file, base64
+- `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` — only when they differ from the Android
+  debug key's own `android` / `androiddebugkey`
+
+Without the key the release goes out with no APK and a warning; add the secret and re-run the
+workflow. A local build still works:
 
 ```powershell
 npm.cmd run android:toolchain    # once: JDK 21 + Android SDK into tools/
-npm.cmd run android:apk          # signed APK → release\Tournament-Organizer-<v>-android-release.apk
-gh release upload v1.1.0 release\Tournament-Organizer-1.1.0-android-release.apk --clobber
+npm.cmd run android:apk          # release\Tournament-Organizer-<v>-android-release.apk
 ```
 
 - `version:check` also reads `android/app/build.gradle`, so the APK can never carry a different
