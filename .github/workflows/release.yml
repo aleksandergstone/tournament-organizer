@@ -118,8 +118,9 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [build, android]
-    # A phone build that failed must not hold the desktop release back.
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    # GitHub sometimes has no macOS machine free. One missing system must not hold
+    # the others back; re-running its job adds the file later.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -142,6 +143,7 @@ jobs:
           set -euo pipefail
           v=${TAG#v}
           ls -l artifacts
+          ls artifacts/*.exe >/dev/null || { echo "::error::No Windows installer, not releasing"; exit 1; }
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" artifacts/* --clobber
           else
