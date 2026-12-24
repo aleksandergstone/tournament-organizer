@@ -137,7 +137,7 @@ function tableHtml(s: Section): string {
   const dayRow = s.headerRow
     ? `<tr class="day-row"><th colspan="${s.columns.length}">${escapeHtml(s.headerRow)}</th></tr>`
     : '';
-  const ranked = s.columns[0]?.key === t('common.place');
+  const ranked = [t('common.place'), t('sail.place')].includes(s.columns[0]?.key ?? '');
   const total = s.columns.length - 1;
   const body = s.rows.map(r => `<tr${ranked && Number(r[0]) <= 3 ? ' class="podium"' : ''}>` + r.map((v, i) => {
     const c = s.columns?.[i];

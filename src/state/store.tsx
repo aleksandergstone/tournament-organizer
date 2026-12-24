@@ -10,7 +10,7 @@ import { StandingRow } from '../engine/types';
 import { parseProject } from '../engine/storage';
 import { ProjectFile } from '../engine/types';
 import { t, resolveLocale, setLocale } from '../i18n';
-export type Screen = 'home'|'wizard'|'overview'|'participants'|'rules'|'bracket'|'matches'|'standings'|'export'|'personalize'|'settings'|'import'|'schedule'|'codes'|'regulation'|'publish'|'display'|'sailing-wizard'|'sailing-overview'|'sailing-boats'|'sailing-races'|'sailing-standings'|'sailing-settings'|'sailing-schedule'|'sailing-office'|'sailing-protests'|'sailing-desk'|'season'|'tournament-type';
+export type Screen = 'home'|'wizard'|'overview'|'participants'|'rules'|'bracket'|'matches'|'standings'|'export'|'personalize'|'settings'|'import'|'schedule'|'codes'|'regulation'|'publish'|'display'|'sailing-wizard'|'sailing-overview'|'sailing-boats'|'sailing-races'|'sailing-standings'|'sailing-settings'|'sailing-schedule'|'sailing-office'|'sailing-protests'|'sailing-desk'|'sailing-board'|'season'|'tournament-type';
 /** Landing screen for a persisted project, based on the data model it uses. */
 export function overviewScreenForFormat(format: string): Screen {
   return isSailingFormat(format) ? 'sailing-overview' : 'overview';

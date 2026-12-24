@@ -41,6 +41,8 @@ const ACTIONS: Record<string, keyof Dict> = {
   'race.cancel': 'audit.raceCancel',
   'race.restore': 'audit.raceRestore',
   'race.import': 'audit.raceImport',
+  'race.finish': 'audit.raceFinish',
+  'race.approve': 'audit.raceApprove',
   'race.official': 'audit.raceOfficial',
   'race.moved': 'audit.raceMoved',
   'protest.add': 'audit.protestAdd',

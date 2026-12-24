@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useApp } from '../../state/store';
+import { useOffice } from '../../state/office';
 import type { Domain } from '../../engine/model';
 import { nowIso, type Boat, type Race, type RaceResult, type RaceResultStatus } from '../../engine/types';
-import { boatLabel, crewAt, groupMode, raceName, rankByTime, seriesDone, syncRaces, racePlaces, untimed } from '../../engine/regatta';
-import { dayKey, hourOf, withHistory } from '../../engine/regatta-ops';
+import { boatLabel, crewAt, groupMode, placeText, raceName, racePoints, rankByTime, seriesDone, syncRaces, racePlaces, untimed } from '../../engine/regatta';
+import { approveFinish, blankRace, dayKey, hourOf, raceDay, recordResults, withHistory } from '../../engine/regatta-ops';
+import type { RaceState } from '../../engine/committee';
 import { clock, fmtDateFull } from '../../engine/output';
-import { scoreRaceResults } from '../../engine/sailing-scoring';
 import { Alert, Collapse, Empty, Field, Page, Panel, Segmented } from '../kit';
-import { useT, type Dict } from '../../i18n';
+import { num, useT, type Dict } from '../../i18n';
 
 /** Codes a boat may carry with a finishing place, and those it carries instead of one. */
 const WITH_PLACE: RaceResultStatus[] = ['FINISHED', 'SCP', 'ZFP', 'DPI', 'RDG'];
@@ -19,13 +20,24 @@ type Line = { place: string; code: RaceResultStatus; adj: string; time: string }
 interface Saved { results: RaceResult[]; actualStart?: string | null; distanceNm?: number | null; why: string; author: string }
 const secondsOf = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString('en-GB') : '');
 
-function ResultEntry({ d, race, author: known, onSave, onClose }: {
-  d: Domain; race: Race; author: string; onSave: (saved: Saved) => void; onClose: () => void;
+const linesOf = (results: RaceResult[]): Record<string, Line> => Object.fromEntries(results.map(r => [r.boatId, {
+  place: r.position ? String(r.position) : '', code: r.status, adj: r.adjustment != null ? String(r.adjustment) : '', time: secondsOf(r.finishTime),
+}]));
+
+/** The finish as the committee wrote it down: times in order, then the codes. */
+function FinishRecord({ boats, finishes, codes }: { boats: Map<string, Boat>; finishes: { boatId: string | null; at: string }[]; codes: Record<string, string> }) {
+  const t = useT();
+  return <>
+    <ol className="place-list">{finishes.map((f, i) => <li key={i}><b>{secondsOf(f.at)}</b> {f.boatId ? boatLabel(boats.get(f.boatId)) : t('common.unknown')}</li>)}</ol>
+    {Object.keys(codes).length > 0 && <p className="muted">{Object.entries(codes).map(([b, c]) => `${boatLabel(boats.get(b))}: ${c}`).join(', ')}</p>}
+  </>;
+}
+
+function ResultEntry({ d, race, record, author: known, onSave, onClose }: {
+  d: Domain; race: Race; record?: RaceState; author: string; onSave: (saved: Saved) => void; onClose: () => void;
 }) {
   const t = useT();
-  const [lines, setLines] = useState<Record<string, Line>>(() => Object.fromEntries(race.results.map(r => [r.boatId, {
-    place: r.position ? String(r.position) : '', code: r.status, adj: r.adjustment != null ? String(r.adjustment) : '', time: secondsOf(r.finishTime),
-  }])));
+  const [lines, setLines] = useState(() => linesOf(race.results));
   const boats = d.boats ?? [];
   // On corrected time the order comes from the clock, so times are entered instead of places.
   const system = d.boatClasses?.find(c => c.id === race.classId)?.handicap;
@@ -33,7 +45,8 @@ function ResultEntry({ d, race, author: known, onSave, onClose }: {
   const [miles, setMiles] = useState(race.distanceNm ? String(race.distanceNm) : '');
   const [author, setAuthor] = useState(known);
   const [why, setWhy] = useState('');
-  const correcting = race.status === 'finished';
+  // Changing a finish nobody approved yet is part of approving it, not a correction.
+  const correcting = race.status === 'finished' && race.committee?.state !== 'waiting';
   const [quick, setQuick] = useState('');
   const [err, setErr] = useState('');
   const shown = race.results.map(r => boats.find(b => b.id === r.boatId)).filter((b): b is Boat => !!b)
@@ -49,7 +62,7 @@ function ResultEntry({ d, race, author: known, onSave, onClose }: {
     setLine(id, { code, ...(NO_PLACE.includes(code) ? { place: '' } : {}), ...(HAS_POINTS.includes(code) ? {} : { adj: '' }) });
   const setTime = (id: string, time: string) => setLine(id, { time, code: time ? (WITH_PLACE.includes(lines[id].code) ? lines[id].code : 'FINISHED') : 'DNC' });
   const distanceNm = miles ? Number(miles.replace(',', '.')) : null;
-  const startIso = start ? new Date(`${dayKey(race.actualStart ?? race.scheduledStart ?? nowIso())}T${start}`).toISOString() : null;
+  const startIso = start ? new Date(`${race.actualStart ? dayKey(race.actualStart) : raceDay(race) || dayKey(nowIso())}T${start}`).toISOString() : null;
   const draft = (): RaceResult[] => {
     const out = race.results.map(x => {
       const l = lines[x.boatId];
@@ -102,6 +115,14 @@ function ResultEntry({ d, race, author: known, onSave, onClose }: {
 
   return (
     <div className="race-entry">
+      {record && record.finishes.length > 0 && (
+        <Panel title={t('office.original')} actions={<button className="btn sm" onClick={() => {
+          setLines(linesOf(recordResults(race, record)));
+          if (record.startAt) setStart(secondsOf(record.startAt));
+        }}>{t('sail.useRecord')}</button>}>
+          <FinishRecord boats={new Map(boats.map(b => [b.id, b]))} finishes={record.finishes} codes={record.codes} />
+        </Panel>
+      )}
       {err && <Alert tone="err">{err}</Alert>}
       {system ? (
         <div className="row">
@@ -117,7 +138,7 @@ function ResultEntry({ d, race, author: known, onSave, onClose }: {
       </form>}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>{t('sail.boat')}</th>{system && <><th>{t('sail.finishTime')}</th><th className="num">{t('sail.corrected')}</th></>}<th style={{ width: 90 }}>{t('common.place')}</th><th>{t('sail.code')}</th><th style={{ width: 130 }}>{t('common.points')}</th></tr></thead>
+          <thead><tr><th>{t('sail.boat')}</th>{system && <><th>{t('sail.finishTime')}</th><th className="num">{t('sail.corrected')}</th></>}<th style={{ width: 90 }}>{t('sail.place')}</th><th>{t('sail.code')}</th><th style={{ width: 130 }}>{t('common.points')}</th></tr></thead>
           <tbody>{shown.map(b => {
             const l = lines[b.id];
             return (
@@ -150,7 +171,7 @@ function ResultEntry({ d, race, author: known, onSave, onClose }: {
         </div>
       )}
       <div className="row" style={{ marginTop: 12 }}>
-        <button className="btn primary" onClick={save}>{t('sail.saveResults')}</button>
+        <button className="btn primary" onClick={save}>{t(race.committee?.state === 'waiting' ? 'sail.saveApprove' : 'sail.saveResults')}</button>
         <button className="btn quiet" onClick={onClose}>{t('common.cancel')}</button>
         <span className="muted">{t('sail.restDnc')}</span>
       </div>
@@ -180,35 +201,33 @@ function History({ race, boats }: { race: Race; boats: Map<string, Boat> }) {
 
 function RaceResultList({ d, race }: { d: Domain; race: Race }) {
   const t = useT();
-  const rules = d.tournament.rules;
   const boats = new Map((d.boats ?? []).map(b => [b.id, b]));
   if (race.status !== 'finished') {
     return <><p className="race-start">{race.results.map(r => boatLabel(boats.get(r.boatId))).join(', ')}</p><History race={race} boats={boats} /></>;
   }
-  const places = racePlaces(race.results);
+  const places = racePlaces(race.results), points = racePoints(d, race);
   const timed = race.results.some(r => r.correctedSeconds != null);
   const open = untimed(d, race);
   // The people who sailed this race, even when the crew changed later.
   const label = (id: string) => { const b = boats.get(id); return boatLabel(b && { ...b, ...crewAt(b, race) }); };
-  const scored = scoreRaceResults(race.results, rules.scoringSystem, { customPoints: rules.customPoints, nonFinisherPoints: rules.nonFinisherPoints })
-    .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.status.localeCompare(b.status));
+  const list = [...race.results].sort((a, b) => ((a.position ?? Infinity) - (b.position ?? Infinity) || 0) || a.status.localeCompare(b.status));
   return (
     <div className="table-wrap">
       {open.length > 0 && <Alert tone="warn">{t('sail.untimed', { list: open.map(id => boatLabel(boats.get(id))).join(', ') })}</Alert>}
       <table>
-        <thead><tr><th className="num">{t('common.place')}</th><th>{t('sail.boat')}</th>{timed && <><th className="num">{t('sail.elapsed')}</th><th className="num">{t('sail.corrected')}</th></>}</tr></thead>
-        <tbody>{scored.map(r => (
+        <thead><tr><th>{t('sail.place')}</th><th>{t('sail.boat')}</th>{timed && <><th className="num">{t('sail.elapsed')}</th><th className="num">{t('sail.corrected')}</th></>}<th className="num">{t('common.points')}</th></tr></thead>
+        <tbody>{list.map(r => (
           <tr key={r.boatId}>
-            <td className="num">{places.get(r.boatId) ?? '–'}</td>
-            <td className="name">{label(r.boatId)}{r.status !== 'FINISHED' && <span className="muted"> {t(`sail.code.${r.status}` as keyof Dict)}</span>}</td>
+            <td className="nowrap" title={r.status === 'FINISHED' ? undefined : t(`sail.code.${r.status}` as keyof Dict)}>{placeText(r, places)}</td>
+            <td className="name">{label(r.boatId)}</td>
             {timed && <><td className="num">{clock(r.elapsedSeconds)}</td><td className="num">{clock(r.correctedSeconds)}</td></>}
+            <td className="num"><b>{num(points.get(r.boatId) ?? 0)}</b></td>
           </tr>
         ))}</tbody>
       </table>
       {race.committee && (
         <Collapse title={t('office.original')}>
-          <ol className="place-list">{race.committee.finishes.map(f => <li key={f.boatId}><b>{new Date(f.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b> {boatLabel(boats.get(f.boatId))}</li>)}</ol>
-          <p className="muted">{Object.entries(race.committee.codes).map(([b, c]) => `${boatLabel(boats.get(b))}: ${c}`).join(', ')}</p>
+          <FinishRecord boats={boats} finishes={race.committee.finishes} codes={race.committee.codes} />
         </Collapse>
       )}
       <History race={race} boats={boats} />
@@ -219,6 +238,7 @@ function RaceResultList({ d, race }: { d: Domain; race: Race }) {
 export default function SailingRaces() {
   const { domain, update, go, settings, setSettings } = useApp();
   const t = useT();
+  const { state } = useOffice();
   const classes = domain.boatClasses ?? [];
   const boats = domain.boats ?? [];
   const [cls, setCls] = useState(classes[0]?.id ?? '');
@@ -237,17 +257,17 @@ export default function SailingRaces() {
     change(d => withHistory(d, syncRaces({ ...d, races: d.races!.map(r => (r.id !== race.id ? r : {
       ...r, ...saved, status: 'finished' as const, publishedAt: nowIso(),
       // Corrected results have to be approved again.
-      publicationStatus: 'provisional' as const,
-    })) }), { author, why, source: 'race-committee' }), `race.result ${raceName(domain, race)}`);
+      publicationStatus: 'provisional' as const, ...(r.committee ? { committee: { ...r.committee, state: undefined } } : {}),
+    })) }), { author: author || t('hist.organizer'), why: why || t('hist.onApproval'), source: 'race-committee' }), `race.result ${raceName(domain, race)}`);
     setOpen(null);
   };
   const clear = (race: Race) => {
     if (settings.confirmDestructive && !window.confirm(t('sail.clearConfirm', { name: raceName(domain, race) }))) return;
     change(d => withHistory(d, { ...d, races: d.races!.map(r => (r.id !== race.id ? r : {
-      ...r, status: 'scheduled' as const, results: r.results.map(x => ({ ...x, position: null, status: 'DNC' as const, adjustment: null, finishTime: null, elapsedSeconds: null, correctedSeconds: null })),
-      publicationStatus: 'draft' as const,
+      // The record from the finish stays to look at, but it is not entered by itself again.
+      ...blankRace(r), committee: { importedAt: nowIso(), finishes: [], codes: {}, ...r.committee, state: 'cleared' as const },
     })) }, { author: settings.officialName || t('hist.organizer'), why: t('hist.cleared'), source: 'organizer' }), `race.clear ${raceName(domain, race)}`);
-    setOpen(null);
+    setOpen({ id: race.id, edit: true });
   };
   const addRace = () => change(d => ({
     ...d, tournament: { ...d.tournament, rules: { ...d.tournament.rules, scheduledRaces: Math.max(0, ...series.map(r => r.number), d.tournament.rules.scheduledRaces ?? 0) + 1 } },
@@ -257,19 +277,23 @@ export default function SailingRaces() {
   const winner = (r: Race) => boatLabel(boats.find(b => b.id === [...r.results].filter(x => x.position).sort((a, b) => a.position! - b.position!)[0]?.boatId));
 
   const row = (r: Race) => {
-    const isOpen = open?.id === r.id;
     const off = r.status === 'cancelled';
+    const waiting = r.status === 'finished' && r.committee?.state === 'waiting';
+    const record = state.races.find(s => s.race.id === r.id);
+    // What came in from the finish is there to look at until somebody decides.
+    const isOpen = open?.id === r.id || (waiting && !open);
     return (
-      <li key={r.id} className={'race' + (r.status === 'finished' ? ' done' : '') + (off ? ' off' : '')}>
+      <li key={r.id} className={'race' + (r.status === 'finished' && !waiting ? ' done' : '') + (off ? ' off' : '')}>
         <div className="race-head">
-          <button className="race-name" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : { id: r.id, edit: false })}>{raceName({ ...domain, boatClasses: [] }, r)}</button>
-          <span className="muted race-info">{off ? t('sail.cancelled') : r.status === 'finished' ? `${t('sail.wonBy', { name: winner(r) })}. ${t(r.publicationStatus === 'official' ? 'sail.official' : 'sail.provisional')}` : t('sail.starters', { n: r.results.length })}</span>
+          <button className="race-name" aria-expanded={isOpen} onClick={() => setOpen({ id: isOpen ? '' : r.id, edit: false })}>{raceName({ ...domain, boatClasses: [] }, r)}</button>
+          <span className="muted race-info">{off ? t('sail.cancelled') : waiting ? `${t('sail.wonBy', { name: winner(r) })}. ${t('sail.waiting')}` : r.status !== 'finished' && record?.finishes.length ? t('office.finished', { n: record.finishes.length, total: r.results.length }) : r.status === 'finished' ? `${t('sail.wonBy', { name: winner(r) })}. ${t(r.publicationStatus === 'official' ? 'sail.official' : 'sail.provisional')}` : t('sail.starters', { n: r.results.length })}</span>
+          {waiting && !(isOpen && open?.edit) && <button className="btn sm primary" onClick={() => change(d => approveFinish(d, r.id), `race.approve ${raceName(domain, r)}`)}>{t('sail.approveFinish')}</button>}
           {!off && !(isOpen && open?.edit) && (
             <button className={'btn sm' + (r.status === 'finished' ? ' quiet' : ' primary')} onClick={() => setOpen({ id: r.id, edit: true })}>
               {t(r.status === 'finished' ? 'sail.correct' : 'sail.enter')}
             </button>
           )}
-          {r.status === 'finished' && (
+          {r.status === 'finished' && !waiting && (
             <button className="btn sm quiet" onClick={() => patch(x => x.id === r.id, x => ({ publicationStatus: x.publicationStatus === 'official' ? 'provisional' : 'official', publishedAt: nowIso() }), `race.official ${raceName(domain, r)}`)}>
               {t(r.publicationStatus === 'official' ? 'office.unapprove' : 'office.approve')}
             </button>
@@ -283,7 +307,7 @@ export default function SailingRaces() {
           )}
         </div>
         {isOpen && (open?.edit
-          ? <ResultEntry d={domain} race={r} author={settings.officialName ?? ''} onClose={() => setOpen(null)} onSave={saved => save(r, saved)} />
+          ? <ResultEntry key={`${r.id}-${r.status}`} d={domain} race={r} record={record} author={settings.officialName ?? ''} onClose={() => setOpen(null)} onSave={saved => save(r, saved)} />
           : <RaceResultList d={domain} race={r} />)}
       </li>
     );

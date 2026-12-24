@@ -11,7 +11,7 @@
 //    the language changes — no reload, no internet.
 //  - Translations are lazily loaded: only the active language is in the initial
 //    bundle. Other languages load on demand (~125KB each saved).
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { en, type Dict } from './en';
 
 export type { Dict };
@@ -161,12 +161,8 @@ export function useT(): Translate {
     loadDict(locale);
   }
   
-  return (key, params) => {
-    const dict = getDictSync(locale);
-    const value = (dict as Record<string, string>)[key]
-      ?? (en as Record<string, string>)[key];
-    return value === undefined ? key : interpolate(value, params);
-  };
+  // The same function until the language changes, so an effect may depend on it.
+  return useCallback<Translate>((key, params) => translate(locale, key, params), [locale]);
 }
 
 /** Non-React lookup (engine, PDF). Reads the locale at call time. */

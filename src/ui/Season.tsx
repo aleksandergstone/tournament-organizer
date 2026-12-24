@@ -16,7 +16,7 @@ function Table({ rows, club }: { rows: SeriesEntry[]; club?: boolean }) {
   return (
     <div className="table-wrap"><table>
       <thead><tr>
-        <th className="rank">{t('common.place')}</th><th>{t(club ? 'sail.club' : 'sail.helmName')}</th>{!club && <th>{t('sail.club')}</th>}
+        <th className="rank">{t('sail.place')}</th><th>{t(club ? 'sail.club' : 'sail.helmName')}</th>{!club && <th>{t('sail.club')}</th>}
         <th className="num">{t('season.events')}</th><th>{t('season.scores')}</th><th className="num">{t('season.pointsTotal')}</th>
       </tr></thead>
       <tbody>{rows.map(r => (

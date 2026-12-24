@@ -37,6 +37,7 @@ import SailingSchedule from './ui/sailing/SailingSchedule';
 import SailingOffice from './ui/sailing/SailingOffice';
 import SailingProtests from './ui/sailing/SailingProtests';
 import SailingDesk from './ui/sailing/SailingDesk';
+import SailingBoard from './ui/sailing/SailingBoard';
 import Season from './ui/Season';
 import { isDuelRegatta } from './engine/regatta-ops';
 import { OfficeFeed } from './state/office';
@@ -57,7 +58,7 @@ export function navFor(d: Domain): NavGroup[] {
   if (isFleetRegatta(f)) {
     return [
       { title: 'nav.groupSetup', items: [['sailing-overview', 'nav.overview'], ['sailing-boats', 'sail.boats'], ['sailing-desk', 'desk.title'], ['sailing-schedule', 'nav.raceSchedule'], ['sailing-settings', 'nav.rules'], ['regulation', 'nav.regulation']] },
-      { title: 'nav.groupPlay', items: [['sailing-office', 'office.title'], ['sailing-races', 'sail.races'], ['sailing-protests', 'prot.title'], ['sailing-standings', 'nav.standings'], ['season', 'series.title'], ['display', 'nav.display']] },
+      { title: 'nav.groupPlay', items: [['sailing-office', 'office.title'], ['sailing-races', 'sail.races'], ['sailing-board', 'board.title'], ['sailing-protests', 'prot.title'], ['sailing-standings', 'nav.standings'], ['season', 'series.title'], ['display', 'nav.display']] },
       share,
     ];
   }
@@ -65,7 +66,7 @@ export function navFor(d: Domain): NavGroup[] {
     { title: 'nav.groupSetup', items: [['overview', 'nav.overview'], ['participants', 'nav.participants'], ['rules', 'nav.rules'], ['regulation', 'nav.regulation']] },
     { title: 'nav.groupPlay', items: [
       ['schedule', 'nav.schedule'], ...(isDuelRegatta(d) ? [['sailing-office', 'office.title'] as [Screen, keyof Dict]] : []), ['matches', 'nav.results'],
-      ...(isDuelRegatta(d) ? [['sailing-protests', 'prot.title'] as [Screen, keyof Dict]] : []),
+      ...(isDuelRegatta(d) ? [['sailing-board', 'board.title'], ['sailing-protests', 'prot.title']] as [Screen, keyof Dict][] : []),
       ...(hasBracket(f) ? [['bracket', 'nav.bracket'] as [Screen, keyof Dict]] : []),
       ['standings', hasPointTable(f) ? 'nav.standings' : 'st.finalTitle'], ['display', 'nav.display'],
     ] },
@@ -248,6 +249,7 @@ function screenFor(screen: Screen, hasProject: boolean): ReactNode {
     case 'sailing-office': return <SailingOffice />;
     case 'sailing-protests': return <SailingProtests />;
     case 'sailing-desk': return <SailingDesk />;
+    case 'sailing-board': return <SailingBoard />;
     case 'season': return <Season />;
     default: return <Home />;
   }

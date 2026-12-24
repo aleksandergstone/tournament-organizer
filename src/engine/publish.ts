@@ -20,9 +20,9 @@ import type { Group, Match, Participant, Tournament, VenueResource } from './typ
 import { disciplineOf, matchLabel, participantLabel, venueLabel } from './discipline';
 import type { Domain } from './model';
 import { boatLabel, raceName } from './regatta';
-import { cellString, fmtDateFull, regattaSections, type ReportKind } from './output';
-import { hourOf, isDuelRegatta, officePlan, opsOf, sideName } from './regatta-ops';
-import type { OfficePlan } from './committee';
+import { cellString, fmtDateFull, regattaSections, reportMeta, type ReportInput, type ReportKind } from './output';
+import { approvedOnly, hourOf, isDuelRegatta, noticeNo, officePlan, opsOf, sideName } from './regatta-ops';
+import type { NoticeKind, OfficePlan } from './committee';
 import { getLocale, t } from '../i18n';
 
 export type PublishVisibility = 'private' | 'unlisted' | 'public';
@@ -70,6 +70,8 @@ export interface Snapshot {
     files?: { id: string; title: string; size: number }[];
     /** The logo once more as a JPEG, which is what a PDF can hold. */
     logoJpeg?: string | null;
+    /** How the organizer's own printouts look, so the PDFs of the page look the same. */
+    sheet?: Sheet;
   };
   terms: { match: string; participant: string; place: string; score: string };
   counts: { participants: number; matches: number; played: number; open: number };
@@ -90,11 +92,25 @@ export interface Snapshot {
   /** The committee's side of a regatta of duels, whose results are ordinary matches. */
   office: { plan: OfficePlan; protests: PublicTable | null; notices: PublicNotice[] } | null;
 }
-export interface PublicNotice { no: number; at: string; title: string; text: string }
+export interface PublicNotice { no: number; at: string; title: string; text: string; kind: NoticeKind }
 /** Entries through the page. Absent = closed. */
 export interface EntryForm { until: string; classes: { id: string; name: string; crew: number }[]; categories: string[] }
 
-export interface PublicTable { title: string; group?: string; note?: string; columns: { label: string; right?: boolean }[]; rows: string[][] }
+export interface Sheet {
+  titles: { standings: string; matches: string; participants?: string };
+  context: string; note: string; footer: string; placement: string;
+  colors: { accent: string; accent2: string; ink: string; muted: string; line: string; surface: string; background: string };
+}
+function sheetOf(input: ReportInput): Sheet {
+  const m = reportMeta(input, 'standings');
+  return {
+    titles: { standings: m.kindLabel, matches: reportMeta(input, 'matches').kindLabel, ...(input.regatta ? { participants: reportMeta(input, 'groups').kindLabel } : {}) },
+    context: m.contextLine, note: m.headerNote, footer: [m.footer, m.generatedLine].filter(Boolean).join('  ·  '), placement: m.logoPlacement,
+    colors: { accent: m.accent1, accent2: m.accent2, ink: m.ink, muted: m.muted, line: m.line, surface: m.surface, background: m.background },
+  };
+}
+
+export interface PublicTable { title: string; group?: string; note?: string; columns: { label: string; right?: boolean; rank?: boolean; bold?: boolean }[]; rows: string[][] }
 
 
 /**
@@ -176,8 +192,7 @@ function publicRegulation(raw: Tournament['branding']): { title: string; body: s
   return { title: b.regulation.title || t('doc.regulation'), body: body.slice(0, 600_000) };
 }
 
-export const noticeNo = (list: { no?: number }[], i: number): number => list[i].no ?? list.length - i;
-const publicNotices = (d: Domain): PublicNotice[] => opsOf(d).notices.map(({ at, title, text }, i, all) => ({ no: noticeNo(all, i), at, title, text }));
+const publicNotices = (d: Domain): PublicNotice[] => opsOf(d).notices.map(({ at, title, text, kind }, i, all) => ({ no: noticeNo(all, i), at, title, text, kind: kind ?? 'notice' }));
 function entryForm(d: Domain): EntryForm | null {
   const ops = opsOf(d);
   if (!ops.entryOpen) return null;
@@ -188,7 +203,10 @@ function regattaTables(d: Domain, kind: ReportKind): PublicTable[] {
   return regattaSections(d, kind).map(s => ({
     title: s.title,
     ...(s.group ? { group: s.group } : {}), ...(s.sub ? { note: s.sub } : {}),
-    columns: (s.columns ?? []).map(c => (c.align === 'right' ? { label: c.label, right: true } : { label: c.label })),
+    columns: (s.columns ?? []).map((c, i) => ({
+      label: c.label, ...(c.align === 'right' ? { right: true } : {}), ...(i === 0 && c.label === t('sail.place') ? { rank: true } : {}),
+      ...(c.label === t('sail.sailNumber') ? { bold: true } : {}),
+    })),
     rows: (s.rows ?? []).map(r => r.map(cellString)),
   }));
 }
@@ -216,11 +234,12 @@ export function buildSnapshot(input: BuildInput): Snapshot {
   const { tournament, participants, matches, groups = [], resources = [] } = input;
   const names = new Map(participants.map(p => [p.id, p.name]));
   const resourceName = new Map(resources.map(r => [r.id, r.name]));
-  const fleet = input.regatta;
+  const fleet = input.regatta && approvedOnly(input.regatta);
   const boats = fleet?.boats ?? [];
   const races = (fleet?.races ?? []).filter(r => r.status !== 'cancelled');
   const sailed = races.filter(r => r.status === 'finished').length;
-  const nextRace = races.find(r => r.status !== 'finished');
+  // A finish waiting for approval is sailed all the same.
+  const nextRace = races.find(r => r.status !== 'finished' && r.committee?.state !== 'waiting');
   const counts = fleet
     ? { total: races.length, played: sailed, open: races.length - sailed }
     : matchCounts(matches);
@@ -269,6 +288,7 @@ export function buildSnapshot(input: BuildInput): Snapshot {
       // without one the page simply has neither, and invents neither.
       logoUrl: input.logoUrl ?? null,
       logoJpeg: input.logoJpeg ?? null,
+      sheet: sheetOf({ tournament, participants, groups, matches, regatta: input.regatta, generatedAt: new Date().toISOString() }),
       // The language the organizer works in. The site writes its own sentences in
       // it, which is why a Polish organizer's page is not half-translated.
       locale: getLocale(),
@@ -336,7 +356,7 @@ export function buildSnapshot(input: BuildInput): Snapshot {
       standings: regattaTables(fleet, 'standings'),
       results: regattaTables(fleet, 'matches'),
       entries: regattaTables(fleet, 'groups').filter(x => x.columns.length === 3),
-      plan: officePlan(fleet),
+      plan: officePlan(input.regatta!),
       protests: publicProtests(fleet),
       notices: publicNotices(fleet), entryForm: entryForm(fleet),
       next: nextRace ? raceName(fleet, nextRace) : null,

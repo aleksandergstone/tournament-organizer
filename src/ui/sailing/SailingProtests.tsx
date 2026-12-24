@@ -3,8 +3,7 @@ import { useApp } from '../../state/store';
 import { useOffice } from '../../state/office';
 import type { Domain } from '../../engine/model';
 import { nowIso, uid, type Protest, type ProtestOutcome, type RaceResultStatus } from '../../engine/types';
-import { noticeNo } from '../../engine/publish';
-import { addProtest, dayKey, decideProtest, hourOf, isDuelRegatta, officePlan, opsOf, patchProtest, sideName, undoDecision, withCodes } from '../../engine/regatta-ops';
+import { addProtest, decideProtest, hourOf, isDuelRegatta, officePlan, opsOf, patchProtest, sideName, undoDecision, withCodes } from '../../engine/regatta-ops';
 import { protestTimes } from '../../engine/committee';
 import { fmtDateFull } from '../../engine/output';
 import { Alert, Badge, Collapse, Empty, Field, Page, Panel } from '../kit';
@@ -20,6 +19,7 @@ function Decision({ p, d, onSave }: { p: Protest; d: Domain; onSave: (outcome: P
   const t = useT();
   const plan = officePlan(d), duel = isDuelRegatta(d);
   const race = plan.races.find(r => r.id === p.raceId);
+  const scored = duel ? !!race?.done : d.races?.find(r => r.id === p.raceId)?.status === 'finished';
   const boats = plan.boats.filter(b => !race || race.boats.includes(b.id));
   const [outcome, setOutcome] = useState<ProtestOutcome>(p.outcome ?? 'dismissed');
   const [boat, setBoat] = useState(p.applied?.boatId ?? p.againstId ?? p.boatId ?? '');
@@ -49,9 +49,9 @@ function Decision({ p, d, onSave }: { p: Protest; d: Domain; onSave: (outcome: P
       </div>
       {duel && outcome === 'penalised' && <p className="f-hint">{t('prot.duelHint')}</p>}
       {outcome === 'corrected' && <p className="f-hint">{t('prot.correctHint')}</p>}
-      {changes && !race?.done && <Alert tone="warn">{t('prot.noResult')}</Alert>}
+      {changes && !scored && <Alert tone="warn">{t('prot.noResult')}</Alert>}
       <Field label={t('prot.reason')}><textarea rows={3} value={text} onChange={e => setText(e.target.value)} /></Field>
-      <button className="btn primary" disabled={(changes && (!boat || !race?.done)) || (number !== null && !(number >= 0))}
+      <button className="btn primary" disabled={(changes && (!boat || !scored)) || (number !== null && !(number >= 0))}
         onClick={() => onSave(outcome, changes ? boat : null, outcome === 'redress' ? 'RDG' : code, changes ? number : null, text.trim())}>{t('prot.decide')}</button>
     </div>
   );
@@ -72,7 +72,6 @@ export default function SailingProtests() {
   const [form, setForm] = useState(blank);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState('');
-  const [notice, setNotice] = useState({ title: '', text: '' });
   const edit = (id: string, patch: Partial<Protest>) => update(d => patchProtest(d, id, patch), 'protest.edit');
   const starters = boats.filter(b => { const r = races.find(x => x.id === form.raceId); return !r || r.boats.includes(b.id); });
 
@@ -80,7 +79,8 @@ export default function SailingProtests() {
     if (!form.boatId && !form.text.trim()) { setErr(t('prot.errBy')); return; }
     const now = nowIso();
     const race = races.find(r => r.id === form.raceId);
-    const ends = race?.start ? times.find(x => x.classId === race.classId && x.day === dayKey(race.start!)) : undefined;
+    const day = state.races.find(s => s.race.id === race?.id)?.day;
+    const ends = race && day ? times.find(x => x.classId === race.classId && x.day === day) : undefined;
     update(d => addProtest(d, {
       id: uid('prot'), at: now, kind: form.kind, raceId: form.raceId || null, boatId: form.boatId || null, againstId: form.againstId || null,
       rule: form.rule.trim(), text: form.text.trim(), contact: '', source: 'app', late: !!ends && now > ends.until, status: 'new',
@@ -88,7 +88,6 @@ export default function SailingProtests() {
     }), 'protest.add');
     setErr(''); setForm(blank);
   };
-  const setNotices = (notices: typeof ops.notices) => update(d => ({ ...d, regatta: { ...opsOf(d), notices } }), 'notice.edit');
   const boatSelect = (label: string, value: string, none: string, on: (v: string) => void) => (
     <Field label={label}><select value={value} onChange={e => on(e.target.value)}><option value="">{none}</option>{starters.map(b => <option key={b.id} value={b.id}>{sideName(domain, b.id)}</option>)}</select></Field>
   );
@@ -166,25 +165,6 @@ export default function SailingProtests() {
           </table></div>
         </>}
       </Collapse>
-
-      <Panel title={t('board.title')} sub={t('board.sub')}>
-        {ops.notices.map((n, i, all) => (
-          <div key={n.id} className="race"><div className="race-head">
-            <b>{t('board.no', { n: noticeNo(all, i) })} {n.title}</b><span className="muted race-info">{fmtDateFull(n.at)}, {hourOf(n.at)}</span>
-            <button className="btn sm quiet" onClick={() => setNotices(ops.notices.filter(x => x.id !== n.id))}>{t('common.remove')}</button>
-          </div>{n.text && <p className="notes-text">{n.text}</p>}</div>
-        ))}
-        <form className="stack" onSubmit={e => {
-          e.preventDefault();
-          if (!notice.title.trim()) return;
-          setNotices([{ id: uid('note'), no: Math.max(0, ...ops.notices.map((_, i, all) => noticeNo(all, i))) + 1, at: nowIso(), title: notice.title.trim(), text: notice.text.trim() }, ...ops.notices]);
-          setNotice({ title: '', text: '' });
-        }}>
-          <Field label={t('board.heading')}><input value={notice.title} maxLength={120} onChange={e => setNotice({ ...notice, title: e.target.value })} /></Field>
-          <Field label={t('board.text')}><textarea rows={2} value={notice.text} maxLength={2000} onChange={e => setNotice({ ...notice, text: e.target.value })} /></Field>
-          <div><button className="btn" type="submit" disabled={!notice.title.trim()}>{t('board.add')}</button></div>
-        </form>
-      </Panel>
     </Page>
   );
 }

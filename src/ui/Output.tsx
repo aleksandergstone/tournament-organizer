@@ -13,7 +13,7 @@ import { desktop } from '../engine/desktop';
 import { fileNameFor, serializeProject } from '../engine/storage';
 import { nowIso } from '../engine/types';
 import { Collapse, Alert, Empty, Page, Panel, Toolbar } from './kit';
-import { isDuelRegatta, opsOf } from '../engine/regatta-ops';
+import { isDuelRegatta, opsOf, raceDay } from '../engine/regatta-ops';
 import { isFleetRegatta } from '../engine/sailing-modes';
 import { useT, type Dict } from '../i18n';
 
@@ -36,7 +36,7 @@ export default function Output() {
   const visibleKinds = useMemo(() => {
     const rules: ReportKind[] = hasRegulation(normalizeBranding(t.branding)) ? ['regulation'] : [];
     const open = opsOf(domain).protests.some(p => p.status === 'new' || p.status === 'scheduled');
-    if (fleet) return ['standings', 'matches', 'groups', ...(domain.races?.some(r => r.scheduledStart) ? ['schedule'] : []), ...(open ? ['hearings'] : []), ...(domain.races?.some(r => r.status === 'finished') ? ['prizes', 'diplomas'] : []), ...rules] as ReportKind[];
+    if (fleet) return ['standings', 'matches', 'groups', ...(domain.races?.some(raceDay) ? ['schedule'] : []), ...(open ? ['hearings'] : []), ...(domain.races?.some(r => r.status === 'finished') ? ['prizes', 'diplomas'] : []), ...rules] as ReportKind[];
     const out: ReportKind[] = open && isDuelRegatta(domain) ? ['hearings'] : [];
     if (points) out.push('standings');
     if (hasBkt) out.push('bracket');

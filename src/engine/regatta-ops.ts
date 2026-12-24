@@ -1,10 +1,10 @@
 // Running the regatta around the races: the timetable, what the judges' panel gets,
 // bringing its record of the finish back, and protests. Pure, like the rest of the engine.
 import type { Domain } from './model';
-import type { Boat, BoatEntry, CheckKey, CorrectionEntry, Id, Protest, Race, RaceResult, RaceResultStatus, RegattaDay, RegattaOps } from './types';
+import type { Boat, BoatEntry, CheckKey, CorrectionEntry, Id, Protest, Race, RaceResult, RaceResultStatus, RegattaDay, RegattaNotice, RegattaOps } from './types';
 import { CHECK_KEYS, nowIso, uid } from './types';
 import { boatLabel, crewNames, raceName, rankByTime, syncRaces } from './regatta';
-import type { Desk, Entry, OfficePlan, OfficeRace, OfficeState, RaceState } from './committee';
+import { inOrder, NOTICE_KINDS, officeState, type Desk, type Entry, type OfficePlan, type OfficeRace, type OfficeState, type RaceState } from './committee';
 import { describeFormat, hasBracket } from './generate';
 import { disciplineOf } from './discipline';
 import { isFleetRegatta } from './sailing-modes';
@@ -34,7 +34,7 @@ function eventDates(d: Domain): string[] {
 export function opsOf(d: Domain): RegattaOps {
   const base: RegattaOps = {
     days: [], signals: [5, 4, 1], gapMin: 5, turnMin: 60, limitMin: 90, windowMin: 20, protestMin: 60,
-    startsAt: '', protests: [], notices: [], codes: {},
+    startsAt: '', protests: [], notices: [], breaks: [], codes: {},
     categories: [], clubTop: 0, prizes: 3, checks: ['fee', 'licence', 'insurance'], entryOpen: false, entryUntil: '', entries: [], applied: [], ...d.regatta,
   };
   if (base.days.length) return base;
@@ -46,57 +46,114 @@ export function opsOf(d: Domain): RegattaOps {
 
 const live = (r: Race) => r.status !== 'cancelled' && r.status !== 'abandoned';
 
-/** Every race in the order it is sailed: by its time, and without one in the order of the plan. */
+/** The day a race is planned for, '' when it has none. */
+export const raceDay = (r: Race): string => (r.scheduledStart ? dayKey(r.scheduledStart) : r.scheduledDay ?? '');
+const sameRound = (a: Race, b: Race) => a.number === b.number && !!a.medalRace === !!b.medalRace;
+
+/** Every race in the order it is sailed: by its hour, one without an hour after the race before it. */
 export function racesInOrder(d: Domain): Race[] {
   const cls = new Map((d.boatClasses ?? []).map((c, i) => [c.id, i]));
   const round = (r: Race) => (r.medalRace ? Infinity : r.number);
-  const time = (r: Race) => (r.scheduledStart ? Date.parse(r.scheduledStart) : Infinity);
   const by = (a: number, b: number) => (a === b ? 0 : a - b);
-  return (d.races ?? []).filter(live).sort((a, b) => by(time(a), time(b)) || by(round(a), round(b))
+  const plan = (d.races ?? []).filter(live).sort((a, b) => by(a.order ?? Infinity, b.order ?? Infinity) || by(round(a), round(b))
     || (cls.get(a.classId) ?? 0) - (cls.get(b.classId) ?? 0) || (a.flightId ?? '').localeCompare(b.flightId ?? ''));
+  return inOrder(plan, r => ({ start: r.scheduledStart, day: raceDay(r) }));
 }
 
-const withStarts = (d: Domain, starts: ReadonlyMap<Id, string | null>): Domain => ({
-  ...d, races: d.races?.map(r => (starts.has(r.id) ? { ...r, scheduledStart: starts.get(r.id) } : r)),
-  matches: d.matches.map(m => (starts.has(m.id) ? { ...m, scheduledAt: starts.get(m.id) ?? null } : m)),
-  regatta: { ...opsOf(d), startsAt: nowIso() },
+/**
+ * What a race without an hour waits for. Unless the organizer said otherwise, the classes of
+ * one round start one after another and a new round waits until the previous race is over.
+ */
+export function waitsFor(list: readonly Race[], i: number): 'start' | 'finish' {
+  const r = list[i], before = list[i - 1];
+  return r.follows ?? (before && raceDay(before) === raceDay(r) && sameRound(before, r) ? 'start' : 'finish');
+}
+
+type Slot = Partial<Pick<Race, 'scheduledStart' | 'scheduledDay' | 'order' | 'follows'>>;
+const withSlots = (d: Domain, slots: ReadonlyMap<Id, Slot>, breaks = opsOf(d).breaks): Domain => ({
+  ...d, races: d.races?.map(r => (slots.has(r.id) ? { ...r, ...slots.get(r.id) } : r)),
+  matches: d.matches.map(m => (slots.has(m.id) ? { ...m, scheduledAt: slots.get(m.id)!.scheduledStart ?? null } : m)),
+  regatta: { ...opsOf(d), breaks, startsAt: nowIso() },
 });
-export const setStarts = (d: Domain, starts: Record<Id, string | null>): Domain => withStarts(d, new Map(Object.entries(starts)));
+/** New hours. A race that loses its hour stays on its day and follows the one before it. */
+export function setStarts(d: Domain, starts: Record<Id, string | null>, follows?: 'start' | 'finish'): Domain {
+  const races = new Map((d.races ?? []).map(r => [r.id, r]));
+  return withSlots(d, new Map(Object.entries(starts).map(([id, start]): [Id, Slot] => {
+    const r = races.get(id);
+    return [id, { scheduledStart: start, scheduledDay: start ? dayKey(start) : r ? raceDay(r) || null : null, ...(follows ? { follows } : {}) }];
+  })));
+}
 
 /**
  * Lays the races out over the days: race 1 of every class a few minutes apart, then race 2.
- * Races already sailed keep the time they had. What does not fit stays without a time.
+ * Only the first race of a day gets an hour, the others follow it. Races already sailed stay
+ * where they were. What does not fit has neither an hour nor a day.
  */
 export function planDays(d: Domain): Domain {
   const ops = opsOf(d);
-  const open = racesInOrder({ ...d, races: (d.races ?? []).filter(r => r.status !== 'finished').map(r => ({ ...r, scheduledStart: null })) });
+  const sailedAll = racesInOrder(d).filter(r => r.status === 'finished');
+  const open = racesInOrder({ ...d, races: (d.races ?? []).filter(r => r.status !== 'finished').map(r => ({ ...r, scheduledStart: null, scheduledDay: null, order: undefined })) });
   const rounds: Race[][] = [];
   for (const r of open) {
     const last = rounds[rounds.length - 1];
-    if (last && last[0].number === r.number && !!last[0].medalRace === !!r.medalRace) last.push(r); else rounds.push([r]);
+    if (last && sameRound(last[0], r)) last.push(r); else rounds.push([r]);
   }
-  const starts = new Map<Id, string | null>(open.map(r => [r.id, null]));
+  const slots = new Map<Id, Slot>([
+    ...sailedAll.map((r, i): [Id, Slot] => [r.id, { order: i }]),
+    ...open.map((r, i): [Id, Slot] => [r.id, { scheduledStart: null, scheduledDay: null, follows: undefined, order: sailedAll.length + i }]),
+  ]);
   for (const day of [...ops.days].sort((a, b) => a.date.localeCompare(b.date))) {
     // A day partly sailed has fewer races left, and the next one cannot start before the last.
-    const sailed = (d.races ?? []).filter(r => r.status === 'finished' && r.scheduledStart && dayKey(r.scheduledStart) === day.date);
+    const sailed = sailedAll.filter(r => raceDay(r) === day.date);
     const done = new Set(sailed.map(r => (r.medalRace ? 'm' : r.number))).size;
     let time = at(day.date, day.first) + ops.signals[0] * MIN;
-    if (sailed.length) time = Math.max(time, Math.max(...sailed.map(r => Date.parse(r.scheduledStart!))) + ops.turnMin * MIN);
+    if (done) time = Math.max(time + done * ops.turnMin * MIN, ...sailed.map(r => (Date.parse(r.actualStart ?? r.scheduledStart ?? '') || 0) + ops.turnMin * MIN));
     for (let k = done; k < day.races && rounds.length; k++) {
       if (day.last && time - ops.signals[0] * MIN > at(day.date, day.last)) break;
       const round = rounds.shift()!;
-      round.forEach((r, i) => starts.set(r.id, new Date(time + i * ops.gapMin * MIN).toISOString()));
+      round.forEach((r, i) => Object.assign(slots.get(r.id)!, { scheduledDay: day.date, scheduledStart: k || i ? null : new Date(time).toISOString() }));
       // The first class sails again after its turn, but never before the last class has started.
       time += Math.max(ops.turnMin, round.length * ops.gapMin) * MIN;
     }
   }
-  return withStarts(d, starts);
+  const planned = new Set(open.map(r => r.id));
+  return withSlots(d, slots, ops.breaks.filter(b => !planned.has(b.raceId)));
 }
 
-/** Two races change places: each takes the other's time. */
+/** Two races change places. The hours and the breaks stay where they were. */
 export function swapStarts(d: Domain, a: Id, b: Id): Domain {
-  const of = (id: Id) => d.races!.find(r => r.id === id)?.scheduledStart ?? null;
-  return setStarts(d, { [a]: of(b), [b]: of(a) });
+  const slots = new Map(racesInOrder(d).map((r, i): [Id, Slot] => [r.id, { scheduledStart: r.scheduledStart ?? null, scheduledDay: r.scheduledDay ?? null, follows: r.follows, order: i }]));
+  const [x, y] = [slots.get(a), slots.get(b)];
+  if (!x || !y) return d;
+  slots.set(a, y); slots.set(b, x);
+  return withSlots(d, slots, opsOf(d).breaks.map(p => ({ ...p, raceId: p.raceId === a ? b : p.raceId === b ? a : p.raceId })));
+}
+
+/** Roughly when a race without an hour would start: a turn for every round since the last known hour. */
+export function likelyStart(d: Domain, id: Id): string {
+  const ops = opsOf(d), list = racesInOrder(d);
+  const i = list.findIndex(r => r.id === id), day = raceDay(list[i]);
+  let minutes = 0;
+  for (let k = i; k >= 0 && raceDay(list[k]) === day; k--) {
+    const known = list[k].actualStart ?? list[k].scheduledStart;
+    if (known) return new Date(Date.parse(known) + minutes * MIN).toISOString();
+    // A turn runs from the first start of a round to the first of the next, so the gaps of earlier rounds are in it.
+    if (!list[k - 1] || !sameRound(list[k], list[k - 1])) minutes += ops.turnMin;
+    else if (sameRound(list[k], list[i])) minutes += ops.gapMin;
+  }
+  const first = ops.days.find(x => x.date === day)?.first ?? '11:00';
+  return new Date(at(day || dayKey(nowIso()), first) + ops.signals[0] * MIN).toISOString();
+}
+
+const BREAK_MIN = 60;
+/** A break in front of a race, which gets the hour racing goes on. */
+export function addBreak(d: Domain, raceId: Id, label: string): Domain {
+  const next = setStarts(d, { [raceId]: new Date(Date.parse(likelyStart(d, raceId)) + BREAK_MIN * MIN).toISOString() });
+  return { ...next, regatta: { ...opsOf(next), breaks: [...opsOf(next).breaks, { raceId, label }] } };
+}
+export function removeBreak(d: Domain, raceId: Id): Domain {
+  const next = setStarts(d, { [raceId]: null });
+  return { ...next, regatta: { ...opsOf(next), breaks: opsOf(next).breaks.filter(b => b.raceId !== raceId) } };
 }
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -120,6 +177,7 @@ export function officePlan(d: Domain): OfficePlan {
   const ops = opsOf(d);
   const hours = (pick: (x: RegattaDay) => string) => Object.fromEntries(ops.days.filter(pick).map(x => [x.date, new Date(at(x.date, pick(x))).toISOString()]));
   const side = new Map(d.participants.map(p => [p.id, p.name]));
+  const inPlan = racesInOrder(d), ids = new Set(inPlan.map(r => r.id));
   const people = isDuelRegatta(d) ? {
     classes: [{ id: DUEL, name: describeFormat(d.tournament.format), color: CLASS_COLORS[0] }],
     boats: d.participants.filter(p => p.active).map(p => ({ id: p.id, sail: p.name, crew: '', club: '', classId: DUEL })),
@@ -131,15 +189,18 @@ export function officePlan(d: Domain): OfficePlan {
   } : {
     classes: (d.boatClasses ?? []).map((c, i) => ({ id: c.id, name: c.name, color: CLASS_COLORS[i % CLASS_COLORS.length] })),
     boats: (d.boats ?? []).filter(b => b.active).map(b => ({ id: b.id, sail: b.sailNumber || b.name, crew: crewNames(b), club: b.club ?? '', classId: b.classId })),
-    races: racesInOrder(d).concat((d.races ?? []).filter(r => !live(r))).map(r => ({
+    races: inPlan.concat((d.races ?? []).filter(r => !live(r))).map((r, i): OfficeRace => ({
       id: r.id, name: raceName(d, r), classId: r.classId, boats: r.results.map(x => x.boatId),
-      start: r.scheduledStart ?? null, done: r.status === 'finished', off: !live(r),
+      start: r.scheduledStart ?? null, ...(raceDay(r) ? { day: raceDay(r) } : {}), ...(!r.scheduledStart && ids.has(r.id) ? { after: waitsFor(inPlan, i) } : {}),
+      // Until the finish is approved here the committee may still correct it in the panel.
+      done: r.status === 'finished' && r.committee?.state !== 'waiting', off: !live(r),
     })),
   };
   return {
     ...people, signals: ops.signals, limitMin: ops.limitMin, windowMin: ops.windowMin, protestMin: ops.protestMin,
     protestUntil: hours(x => x.protestUntil), lastWarning: hours(x => x.last),
     startsAt: ops.startsAt || '1970-01-01T00:00:00.000Z', zone: localZone(),
+    breaks: ops.breaks.filter(b => ids.has(b.raceId)), taken: ops.applied,
   };
 }
 /** The name of a boat, or of a side in a duel. */
@@ -202,6 +263,9 @@ const giveDuel = (d: Domain, id: Id, winner: Id): Domain => {
   return { ...d, matches };
 };
 
+const committeeOf = (s: RaceState) => ({ finishes: s.finishes.flatMap(f => (f.boatId ? [{ boatId: f.boatId, at: f.at }] : [])), codes: s.codes });
+
+/** Enters the finish as the result of the race, waiting for the organizer to approve or change it. */
 export function importRecord(d: Domain, s: RaceState): Domain {
   const won = duelWinner(s);
   if (s.race.classId === DUEL) return won ? giveDuel(d, s.race.id, won) : d;
@@ -209,10 +273,43 @@ export function importRecord(d: Domain, s: RaceState): Domain {
   return withHistory(d, syncRaces({
     ...d, races: (d.races ?? []).map(r => (r.id !== s.race.id ? r : {
       ...r, status: 'finished' as const, publicationStatus: 'provisional' as const, publishedAt: now, actualStart: s.startAt, results: recordResults(r, s),
-      committee: { importedAt: now, finishes: s.finishes.flatMap(f => (f.boatId ? [{ boatId: f.boatId, at: f.at }] : [])), codes: s.codes },
+      committee: { importedAt: now, ...committeeOf(s), state: 'waiting' as const },
     })),
   }), { author: t('office.title'), why: t('hist.import'), source: 'race-committee' });
 }
+
+/** A race with no results, as before it was sailed. */
+export const blankRace = (r: Race): Race => ({
+  ...r, status: 'scheduled', publicationStatus: 'draft',
+  results: r.results.map(x => ({ ...x, position: null, status: 'DNC' as const, adjustment: null, finishTime: null, elapsedSeconds: null, correctedSeconds: null })),
+});
+
+/**
+ * Brings every finish closed in the panel in as a result, and keeps it in step with the panel
+ * until somebody approves, changes or clears it here. From then on the app has the last word.
+ */
+export function takeFinishes(d: Domain, state: OfficeState): Domain {
+  let out = d;
+  for (const s of state.races) {
+    const r = d.races?.find(x => x.id === s.race.id);
+    if (!r || !live(r)) continue;
+    const waiting = r.status === 'finished' && r.committee?.state === 'waiting';
+    if (s.stage === 'closed' && s.finishes.length) {
+      const known = waiting && JSON.stringify([r.actualStart ?? null, r.committee!.finishes, r.committee!.codes]) === JSON.stringify([s.startAt, ...Object.values(committeeOf(s))]);
+      if (waiting ? !known || recordDiff(d, r, s).length : r.status !== 'finished' && r.committee?.state !== 'cleared') out = importRecord(out, s);
+    } else if (waiting && s.stage !== 'planned' && s.stage !== 'closed') {
+      // Opened again or called back in the panel: what was entered from it no longer stands.
+      out = syncRaces({ ...out, races: out.races!.map(x => (x.id === r.id ? { ...blankRace(x), committee: undefined } : x)) });
+    }
+  }
+  return out;
+}
+/** The organizer agrees with the finish as it came in. */
+export const approveFinish = (d: Domain, id: Id): Domain => ({
+  ...d, races: d.races?.map(r => (r.id === id && r.committee ? { ...r, publishedAt: nowIso(), committee: { ...r.committee, state: undefined } } : r)),
+});
+/** The regatta as anyone may see it: a finish nobody has approved yet is not a result. */
+export const approvedOnly = (d: Domain): Domain => ({ ...d, races: d.races?.map(r => (r.committee?.state === 'waiting' ? blankRace(r) : r)) });
 
 // ---- history ------------------------------------------------------------------
 
@@ -254,7 +351,7 @@ export function addProtest(d: Domain, p: Omit<Protest, 'no'>): Domain {
 }
 
 const setResult = (d: Domain, raceId: Id, boatId: Id, patch: Partial<RaceResult>): Domain => ({
-  ...d, races: (d.races ?? []).map(r => (r.id !== raceId ? r : { ...r, results: r.results.map(x => (x.boatId === boatId ? { ...x, ...patch } : x)) })),
+  ...d, races: (d.races ?? []).map(r => (r.id !== raceId ? r : { ...r, results: r.results.map(x => (x.boatId === boatId ? { ...x, ...patch } : x)), committee: r.committee && { ...r.committee, state: undefined } })),
 });
 
 /** Puts the result back to what it was before this protest was decided. */
@@ -312,13 +409,23 @@ export function deskOf(d: Domain): Desk {
   };
 }
 
-/** Takes over hearings and check-ins written down in the panel. Each entry once, so what is changed here later stays. */
+export const noticeNo = (list: { no?: number }[], i: number): number => list[i].no ?? list.length - i;
+/** Pins a notice on the board, newest first, with the next number. */
+export function addNotice(d: Domain, n: Omit<RegattaNotice, 'no'>): Domain {
+  const ops = opsOf(d);
+  return { ...d, regatta: { ...ops, notices: [{ ...n, no: Math.max(0, ...ops.notices.map((_, i, all) => noticeNo(all, i))) + 1 }, ...ops.notices] } };
+}
+
+/** Takes over hearings, check-ins and notices written down in the panel. Each entry once, so what is changed here later stays. */
 export function takeDesk(d: Domain, log: readonly Entry[]): Domain {
   const ops = opsOf(d);
-  const fresh = log.filter(e => (e.type === 'check' || e.type === 'hearing') && !ops.applied.includes(e.id)).sort((a, b) => a.at.localeCompare(b.at));
+  // A notice taken back in the panel before it got here is not one.
+  const standing = new Set(log.some(e => e.type === 'notice') ? officeState(officePlan(d), log, 0).notices.map(n => n.id) : []);
+  const fresh = log.filter(e => (e.type === 'check' || e.type === 'hearing' || (e.type === 'notice' && standing.has(e.id))) && !ops.applied.includes(e.id)).sort((a, b) => a.at.localeCompare(b.at));
   if (!fresh.length) return d;
   let out: Domain = { ...d, regatta: { ...ops, applied: [...ops.applied, ...fresh.map(e => e.id)] } };
   for (const e of fresh) {
+    if (e.type === 'notice') { out = addNotice(out, { id: e.id, at: e.at, title: e.title ?? '', text: e.text ?? '', kind: NOTICE_KINDS.find(k => k === e.code) ?? 'notice' }); continue; }
     if (e.type === 'check') {
       if ((CHECK_KEYS as readonly string[]).includes(e.code ?? '')) out = { ...out, boats: out.boats?.map(b => (b.id === e.boatId ? { ...b, checks: { ...b.checks, [e.code as CheckKey]: e.text === 'on' } } : b)) };
       continue;

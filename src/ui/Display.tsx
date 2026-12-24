@@ -14,6 +14,7 @@ import { statusLabel } from './kit';
 import type { Domain } from '../engine/model';
 import { boatLabel, raceName, regattaResults } from '../engine/regatta';
 import { isFleetRegatta } from '../engine/sailing-modes';
+import { approvedOnly } from '../engine/regatta-ops';
 
 function clockText(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -127,7 +128,8 @@ export default function Display() {
     </>
   );
   const fleet = isFleetRegatta(domain.tournament.format);
-  const races = (domain.races ?? []).filter(x => x.status !== 'cancelled');
+  const shown = approvedOnly(domain);
+  const races = (shown.races ?? []).filter(x => x.status !== 'cancelled');
   const status = !fleet ? { tone: model.status, label: model.statusLabel }
     : races.length > 0 && races.every(x => x.status === 'finished') ? { tone: 'complete', label: t('sail.finishedSeries') }
       : races.some(x => x.status === 'finished') ? { tone: 'live', label: t('disp.statusInProgress') } : { tone: 'waiting', label: t('disp.statusWaiting') };
@@ -149,7 +151,7 @@ export default function Display() {
         </div>
       </header>
 
-      {fleet ? <><RegattaBoard d={domain} /><div className="display-meta">{controls}</div></> : <>
+      {fleet ? <><RegattaBoard d={shown} /><div className="display-meta">{controls}</div></> : <>
       <section className="display-main">
         <BigMatch label={t(waiting ? 'disp.upNext' : 'disp.playingNow')} m={model.current} />
         <BigMatch label={t(waiting ? 'disp.then' : 'disp.upNext')} m={model.next} />

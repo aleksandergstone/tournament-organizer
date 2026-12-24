@@ -9,8 +9,10 @@ export interface OfficeClass { id: string; name: string; color: string }
 export interface OfficeBoat { id: string; sail: string; crew: string; club: string; classId: string }
 export interface OfficeRace {
   id: string; name: string; classId: string; boats: string[];
-  /** Planned start, ISO. */
+  /** Planned start, ISO. Null for a race that simply follows the one before it. */
   start: string | null;
+  /** The day it is planned for (YYYY-MM-DD), and what it waits for when it has no hour. */
+  day?: string; after?: 'start' | 'finish';
   /** Results already stand in the app, or the race was called off there. */
   done: boolean; off: boolean;
 }
@@ -28,6 +30,10 @@ export interface OfficePlan {
   /** When the planned starts were last settled in the app. Older panel moves are already in them. */
   startsAt: string;
   zone: string;
+  /** Pauses in the day, each in front of a race. */
+  breaks?: { raceId: string; label: string }[];
+  /** Notices written in the panel that the app has taken over: from then on the app decides about them. */
+  taken?: string[];
 }
 
 export const PREP_FLAGS = ['P', 'I', 'Z', 'U', 'BLACK'] as const;
@@ -36,16 +42,20 @@ export const CODES = ['OCS', 'UFD', 'BFD', 'DNS', 'DNC', 'DNF', 'RET'] as const;
 /** What the public may see before the app confirms the results. */
 const PUBLIC_CODES: readonly string[] = ['DNF', 'RET'];
 
+export const NOTICE_KINDS = ['notice', 'change', 'info', 'weather', 'other'] as const;
+export type NoticeKind = (typeof NOTICE_KINDS)[number];
+export interface PanelNotice { id: string; at: string; kind: NoticeKind; title: string; text: string }
+
 export type EntryType = 'plan' | 'sequence' | 'start' | 'recall' | 'postpone' | 'abandon' | 'close' | 'reopen'
-  | 'finish' | 'control' | 'code' | 'penalty' | 'water' | 'flag' | 'note' | 'edit' | 'void' | 'check' | 'hearing';
+  | 'finish' | 'control' | 'code' | 'penalty' | 'water' | 'flag' | 'note' | 'edit' | 'void' | 'check' | 'hearing' | 'notice';
 export const ENTRY_TYPES: readonly EntryType[] = ['plan', 'sequence', 'start', 'recall', 'postpone', 'abandon', 'close', 'reopen',
-  'finish', 'control', 'code', 'penalty', 'water', 'flag', 'note', 'edit', 'void', 'check', 'hearing'];
+  'finish', 'control', 'code', 'penalty', 'water', 'flag', 'note', 'edit', 'void', 'check', 'hearing', 'notice'];
 
 /** Who signs in to the panel, and what each may write down. Everyone has a password of their own. */
 export const ROLES = ['race', 'jury', 'desk'] as const;
 export type Role = (typeof ROLES)[number];
 const WRITES: Record<Role, readonly EntryType[]> = {
-  race: ENTRY_TYPES.filter(x => x !== 'check' && x !== 'hearing'), jury: ['hearing'], desk: ['check', 'water'],
+  race: ENTRY_TYPES.filter(x => x !== 'check' && x !== 'hearing'), jury: ['hearing', 'notice'], desk: ['check', 'water', 'notice'],
 };
 export const mayWrite = (role: Role, type: EntryType): boolean => WRITES[role].includes(type);
 /** What a hearing entry sets, named by its `code`. */
@@ -71,6 +81,7 @@ export interface Entry {
   prep?: string;
   code?: string;
   text?: string;
+  title?: string;
   /** Flags hoisted and lowered with this action. */
   up?: string[]; down?: string[];
   /** The entry an edit or a void speaks about. */
@@ -84,6 +95,8 @@ export interface Finish { id: string; at: string; boatId: string | null; raceId:
 export interface RaceState {
   race: OfficeRace; stage: RaceStage;
   start: string | null;
+  /** The day it is sailed on, as far as anyone knows. */
+  day: string;
   /** The starting signal, planned to the second or already given. */
   startAt: string | null;
   prep: string;
@@ -102,6 +115,8 @@ export interface OfficeState {
   unknown: Finish[];
   water: Record<string, string>;
   penalties: { id: string; at: string; boatId: string; raceId: string | null; text: string }[];
+  /** Notices from the panel, oldest first. */
+  notices: PanelNotice[];
   /** When the picture changes by itself next (a signal, a start), ms. */
   next: number | null;
   last: string | null;
@@ -126,13 +141,14 @@ export function officeState(plan: OfficePlan, log: readonly Entry[], now: number
   }
 
   const states = new Map<string, RaceState>(plan.races.map(race => [race.id, {
-    race, stage: race.off ? 'abandoned' : race.done ? 'closed' : 'planned', start: race.start, startAt: null, prep: 'P', finishes: [], codes: {}, closedAt: null, control: [], windowEnd: null, missed: [],
+    race, stage: race.off ? 'abandoned' : race.done ? 'closed' : 'planned', start: race.start, day: '', startAt: null, prep: 'P', finishes: [], codes: {}, closedAt: null, control: [], windowEnd: null, missed: [],
   }]));
   const flags: string[] = [];
   const unknown: Finish[] = [];
   const water: Record<string, string> = {};
   const seenOut = new Set<string>();
   const penalties: OfficeState['penalties'] = [];
+  const notices: PanelNotice[] = [];
   // Whoever is meant to start counts as afloat until someone sees them back: a boat that never finishes is the one to look for.
   const out = (s: RaceState) => { for (const b of s.race.boats) water[b] = 'out'; };
   const clear = (s: RaceState) => {
@@ -185,6 +201,7 @@ export function officeState(plan: OfficePlan, log: readonly Entry[], now: number
         for (const s of mine) if (e.boatId) { if (e.code) s.codes[e.boatId] = e.code; else delete s.codes[e.boatId]; if (e.code === 'DNC' && !seenOut.has(e.boatId)) water[e.boatId] = 'none'; }
         break;
       case 'penalty': if (e.boatId) penalties.push({ id: e.id, at: e.at, boatId: e.boatId, raceId: e.raceIds?.[0] ?? null, text: e.text ?? '' }); break;
+      case 'notice': notices.push({ id: e.id, at: e.at, kind: NOTICE_KINDS.find(k => k === e.code) ?? 'notice', title: e.title ?? '', text: e.text ?? '' }); break;
       case 'water': if (e.boatId) { water[e.boatId] = e.code ?? 'out'; if (water[e.boatId] === 'out') seenOut.add(e.boatId); else seenOut.delete(e.boatId); } break;
     }
   }
@@ -195,6 +212,7 @@ export function officeState(plan: OfficePlan, log: readonly Entry[], now: number
   for (const s of states.values()) {
     // The app has the last word: a race it has scored or called off is over here too.
     if (s.race.done) s.stage = 'closed'; else if (s.race.off) s.stage = 'abandoned';
+    s.day = s.startAt || s.start ? dayOf((s.startAt ?? s.start)!, plan.zone) : s.race.day ?? '';
     s.finishes.sort((a, b) => ms(a.at) - ms(b.at));
     s.finishes.forEach((f, i) => { f.place = i + 1; });
     s.control.sort((a, b) => ms(a.at) - ms(b.at));
@@ -215,23 +233,36 @@ export function officeState(plan: OfficePlan, log: readonly Entry[], now: number
       for (const m of [warn, prep, one, 0]) soon(at - m * MIN);
       if (now >= at) s.stage = 'running';
       else {
-        if (now >= at - warn * MIN) flags.push(`class:${s.race.classId}`);
+        if (now >= at - warn * MIN && !flags.includes(`class:${s.race.classId}`)) flags.push(`class:${s.race.classId}`);
         if (now >= at - prep * MIN && now < at - one * MIN && !flags.includes(s.prep)) flags.push(s.prep);
       }
     }
   }
   unknown.sort((a, b) => ms(a.at) - ms(b.at));
   return {
-    races: [...states.values()], flags, unknown, water, penalties,
+    races: [...states.values()], flags, unknown, water, penalties, notices,
     next: Number.isFinite(next) ? next : null, last: order.length ? order[order.length - 1]!.at : null,
   };
 }
 
-/** The races still to start, earliest first; those without a time keep the plan's order at the end. */
-export function upcomingRaces(state: OfficeState): RaceState[] {
-  return state.races.filter(s => s.stage === 'planned' || s.stage === 'postponed')
-    .map((s, i) => ({ s, i })).sort((a, b) => (ms(a.s.start) || Infinity) - (ms(b.s.start) || Infinity) || a.i - b.i).map(x => x.s);
+/**
+ * Races in the order they are sailed: by their hour, and one without an hour right after the
+ * race planned before it. Those with neither an hour nor a day stay at the end.
+ */
+export function inOrder<T>(list: readonly T[], when: (x: T) => { start: string | null | undefined; day: string }): T[] {
+  let day = '', at = Infinity;
+  return list.map((x, i) => {
+    const w = when(x);
+    if (!w.start && !w.day) return { x, i, at: Infinity };
+    if (w.start) at = ms(w.start); else if (w.day !== day) at = ms(w.day);
+    day = w.day;
+    return { x, i, at };
+  }).sort((a, b) => (a.at === b.at ? 0 : a.at - b.at) || a.i - b.i).map(y => y.x);
 }
+/** The whole programme in order, sailed races at the hour they really started. */
+export const programme = (state: OfficeState): RaceState[] => inOrder(state.races, s => ({ start: s.startAt ?? s.start, day: s.day }));
+/** The races still to start, the next one first. */
+export const upcomingRaces = (state: OfficeState): RaceState[] => programme(state).filter(s => s.stage === 'planned' || s.stage === 'postponed');
 
 /** Who can still finish: the boats of running races that have neither a finish nor a code. */
 export function boatsAtSea(state: OfficeState): { boatId: string; raceId: string }[] {
@@ -279,10 +310,14 @@ export function shiftStarts(starts: { id: string; start: string | null }[], from
     .map(s => [s.id, new Date(ms(s.start) + minutes * MIN).toISOString()]));
 }
 
+const days = new Map<string, Intl.DateTimeFormat>();
 /** YYYY-MM-DD in the event's own time zone. */
 export function dayOf(iso: string, zone: string): string {
-  try { return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso)); }
-  catch { return iso.slice(0, 10); }
+  try {
+    let f = days.get(zone);
+    if (!f) days.set(zone, f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }));
+    return f.format(new Date(iso));
+  } catch { return iso.slice(0, 10); }
 }
 
 /**
@@ -294,9 +329,9 @@ export function dayOf(iso: string, zone: string): string {
 export function protestTimes(plan: OfficePlan, state: OfficeState): { classId: string; day: string; until: string }[] {
   const out = new Map<string, { classId: string; day: string; until: string; last: number; open: boolean }>();
   for (const s of state.races) {
-    const when = s.startAt ?? s.closedAt ?? s.start;
-    if (!when) continue;
-    const day = dayOf(when, plan.zone);
+    // A race that only follows another one counts too: the day is not over before it is.
+    const day = s.day || (s.closedAt ? dayOf(s.closedAt, plan.zone) : '');
+    if (!day) continue;
     const key = `${s.race.classId}|${day}`;
     const row = out.get(key) ?? { classId: s.race.classId, day, until: '', last: 0, open: false };
     if (s.stage === 'closed') row.last = Math.max(row.last, ...s.finishes.map(f => ms(f.at)), s.finishes.length ? 0 : ms(s.closedAt) || 0);
@@ -319,7 +354,7 @@ export function roleLog(role: Role, log: readonly Entry[]): Entry[] {
 /** The log as spectators may have it: no names of officials, no start codes, no private notes. */
 export function publicLog(log: readonly Entry[]): Entry[] {
   return log.filter(e => !['penalty', 'water', 'note', 'control', 'check', 'hearing'].includes(e.type) && (e.type !== 'code' || !e.code || PUBLIC_CODES.includes(e.code)))
-    .map(e => { const copy = { ...e, by: '' }; delete copy.text; return copy; });
+    .map(e => { const copy = { ...e, by: '' }; if (e.type !== 'notice') delete copy.text; return copy; });
 }
 
 /** One entry as it may be stored, or null. Everything the panel sends passes through here. */
@@ -344,6 +379,8 @@ export function cleanEntry(raw: unknown, by: string): Entry | null {
   const prep = str(r.prep, 10); if (prep && (PREP_FLAGS as readonly string[]).includes(prep)) out.prep = prep;
   const code = str(r.code, 10); if (code) out.code = code;
   const text = str(r.text, 1000); if (text) out.text = text;
+  const title = str(r.title, 120); if (title) out.title = title;
+  if (type === 'notice' && !title) return null;
   const target = str(r.target); if (target) out.target = target;
   const known = (l: string[] | undefined) => l?.filter(f => (FLAGS as readonly string[]).includes(f));
   const up = known(list(r.up)); if (up?.length) out.up = up;
@@ -351,14 +388,26 @@ export function cleanEntry(raw: unknown, by: string): Entry | null {
   return out;
 }
 
-/** A signal flag as a small drawing. A class flag is the class's own colour. */
-export function flagSvg(flag: string, color = '#666'): string {
+/** The first letter of a class, as it is on its flag. */
+const initial = (name: string): string => /[\p{L}\p{N}]/u.exec(name)?.[0].toUpperCase() ?? '';
+const NAMED: readonly string[] = ['SUB1', 'BLACK', 'ORANGE', 'BLUE', 'YELLOW', 'RED'];
+/** What a flag is called: its letter, or its name when it has none. */
+export const flagSign = (t: (key: never) => string, flag: string): string => (NAMED.includes(flag) ? t(`sign.${flag}` as never) : flag);
+/** A flag in words, the same everywhere: the letter first and then what it means. */
+export function flagWords(t: (key: never, vars?: Record<string, string>) => string, flag: string, className = ''): string {
+  return flag.startsWith('class:') ? `${initial(className)}: ${t('flag.class' as never, { name: className })}` : `${flagSign(t, flag)}: ${t(`flag.${flag}` as never)}`;
+}
+
+/** A signal flag as a small drawing in its own shape. A class flag is white with the first letter of the class. */
+export function flagSvg(flag: string, name = ''): string {
+  const draw = (outline: string, inner: string) => `<svg viewBox="0 0 30 22" class="flag" aria-hidden="true">${inner}<path d="${outline}" fill="none" stroke="#0006"/></svg>`;
   const box = (inner: string) => `<svg viewBox="0 0 30 22" class="flag" aria-hidden="true"><g stroke="none">${inner}</g><path d="M.5 .5h29v21h-29z" fill="none" stroke="#0006"/></svg>`;
   const r = (x: number, y: number, w: number, h: number, c: string) => `<path d="M${x} ${y}h${w}v${h}h-${w}z" fill="${c}"/>`;
   const W = '#fff', R = '#d3202f', B = '#1747a6', Y = '#ffd200', K = '#111';
   const x = (c: string) => `<path d="M0 0L30 22M30 0L0 22" stroke="${c}" stroke-width="5"/>`;
   switch (flag) {
-    case 'AP': return box([0, 6, 12, 18, 24].map((v, i) => r(v, 0, 6, 22, i % 2 ? W : R)).join(''));
+    // The answering pennant: tapering, with a blunt end.
+    case 'AP': return draw('M.5 .5L29.5 6v10L.5 21.5z', [0, 6, 12, 18, 24].map((v, i) => `<path d="M${v} ${v / 5}L${v + 6} ${(v + 6) / 5}V${22 - (v + 6) / 5}L${v} ${22 - v / 5}z" fill="${i % 2 ? W : R}"/>`).join(''));
     case 'N': return box(r(0, 0, 30, 22, W) + Array.from({ length: 16 }, (_, i) => ((i + (i >> 2)) % 2 ? '' : r((i % 4) * 7.5, (i >> 2) * 5.5, 7.5, 5.5, B))).join(''));
     case 'X': return box(r(0, 0, 30, 22, W) + r(12, 0, 6, 22, B) + r(0, 8, 30, 6, B));
     case 'SUB1': return '<svg viewBox="0 0 30 22" class="flag" aria-hidden="true"><path d="M.5 .5L29.5 11L.5 21.5z" fill="#1747a6"/><path d="M4 6L18 11L4 16z" fill="#ffd200"/></svg>';
@@ -367,7 +416,8 @@ export function flagSvg(flag: string, color = '#666'): string {
     case 'Z': return box(`<path d="M0 0h30L15 11z" fill="${Y}"/><path d="M30 0v22L15 11z" fill="${B}"/><path d="M0 22h30L15 11z" fill="${R}"/><path d="M0 0v22L15 11z" fill="${K}"/>`);
     case 'U': return box(r(0, 0, 15, 11, R) + r(15, 0, 15, 11, W) + r(0, 11, 15, 11, W) + r(15, 11, 15, 11, R));
     case 'BLACK': return box(r(0, 0, 30, 22, K));
-    case 'A': return box(r(0, 0, 15, 22, W) + r(15, 0, 15, 22, B));
+    // A swallowtail.
+    case 'A': return draw('M.5 .5h29L22 11l7.5 10.5H.5z', r(0, 0, 14, 22, W) + `<path d="M14 0h16L22 11l8 11H14z" fill="${B}"/>`);
     case 'H': return box(r(0, 0, 15, 22, W) + r(15, 0, 15, 22, R));
     case 'L': return box(r(0, 0, 15, 11, Y) + r(15, 0, 15, 11, K) + r(0, 11, 15, 11, K) + r(15, 11, 15, 11, Y));
     case 'M': return box(r(0, 0, 30, 22, B) + x(W));
@@ -378,6 +428,6 @@ export function flagSvg(flag: string, color = '#666'): string {
     case 'BLUE': return box(r(0, 0, 30, 22, B));
     case 'YELLOW': return box(r(0, 0, 30, 22, Y));
     case 'RED': return box(r(0, 0, 30, 22, R));
-    default: return box(r(0, 0, 30, 22, /^#[0-9a-f]{3,8}$/i.test(color) ? color : '#666'));
+    default: return box(r(0, 0, 30, 22, W) + `<text x="15" y="17.6" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="19" fill="${K}">${initial(name)}</text>`);
   }
 }

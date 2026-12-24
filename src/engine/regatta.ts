@@ -3,7 +3,7 @@
 // plan always matches the entries and the rules, and sailed races never move.
 import type { Domain } from './model';
 import { Boat, BoatClass, Id, Race, RaceResult, RuleSet, TimeSystem, uid } from './types';
-import { computeSailingStandings, countedRaces, SeriesCell, SeriesColumn, SeriesRow } from './sailing-scoring';
+import { computeSailingStandings, countedRaces, scoreRaceResults, SeriesCell, SeriesColumn, SeriesRow } from './sailing-scoring';
 import { num, t } from '../i18n';
 
 /**
@@ -281,6 +281,26 @@ export function racePlaces(results: RaceResult[]): Map<string, number> {
   return new Map(placed.map(r => [r.boatId, 1 + placed.filter(x => x.position! < r.position!).length]));
 }
 
+/** What stands in the place column: the place, with its penalty if any, or the code of a boat without one. */
+export function placeText(r: RaceResult, places: Map<string, number>): string {
+  const place = places.get(r.boatId);
+  return [place, r.status === 'FINISHED' ? null : r.status].filter(x => x != null).join(' ') || '–';
+}
+
+/** Points of every boat in a race, the same as in the series table. */
+export function racePoints(d: Domain, r: Race): Map<Id, number> {
+  const { scoringSystem, customPoints, nonFinisherPoints, medalRace } = d.tournament.rules;
+  const out = new Map(scoreRaceResults(r.results, scoringSystem, {
+    customPoints, nonFinisherPoints, doublePoints: !!r.medalRace && !!medalRace?.doublePoints,
+    entries: r.flightId || r.medalRace ? undefined : entriesOf(d, r.classId).length,
+  }).map(x => [x.boatId, x.points]));
+  for (const table of regattaResults(d).find(c => c.cls.id === r.classId)?.tables ?? []) {
+    const i = table.columns.findIndex(c => c.key === (r.flightId && !r.medalRace ? `n${r.number}` : r.id));
+    if (i >= 0) for (const row of table.rows) if (out.has(row.boatId)) out.set(row.boatId, row.raceResults[i].points);
+  }
+  return out;
+}
+
 export function boatLabel(b: Boat | undefined): string {
   if (!b) return t('common.unknown');
   const names = crewNames(b);
@@ -299,7 +319,7 @@ export function tableCells(d: Domain, x: RegattaTable): { columns: string[]; row
   const clubs = x.rows.some(r => boats.get(r.boatId)?.club);
   return {
     firstScore: clubs ? 4 : 3,
-    columns: [t('common.place'), t('sail.sailNumber'), t('sail.crew'), ...(clubs ? [t('sail.club')] : []), ...x.columns.map(c => c.label), t('sail.total'), t('sail.net')],
+    columns: [t('sail.place'), t('sail.sailNumber'), t('sail.crew'), ...(clubs ? [t('sail.club')] : []), ...x.columns.map(c => c.label), t('sail.total'), t('sail.net')],
     rows: x.rows.map(r => [
       String(r.rank), boats.get(r.boatId)?.sailNumber || '–', crewNames(boats.get(r.boatId) ?? { name: '' }), ...(clubs ? [boats.get(r.boatId)?.club ?? ''] : []),
       // A boat outside the final has no score there, rather than a zero.

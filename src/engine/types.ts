@@ -1,5 +1,6 @@
 // Domain model — pure types, no UI, no I/O. Serializable to local .top.json file.
 import type { Branding } from './branding';
+import type { NoticeKind } from './committee';
 import type { LocalePreference } from '../i18n';
 export type Id = string;
 
@@ -432,8 +433,12 @@ export interface Race {
   flightId?: Id | null;
   /** Boat class */
   classId: Id;
-  /** Scheduled start time (ISO string) */
+  /** Scheduled start time (ISO string). Null for a race that simply follows the one before it. */
   scheduledStart?: string | null;
+  /** The day of a race without an hour, YYYY-MM-DD; its place in the programme; and what it waits for. */
+  scheduledDay?: string | null;
+  order?: number;
+  follows?: 'start' | 'finish';
   /** Actual start time (ISO string) */
   actualStart?: string | null;
   /** Course description (e.g., "W2", "Olympic Triangle") */
@@ -465,7 +470,11 @@ export interface Race {
   /** Results for this race */
   results: RaceResult[];
   /** The finish as the committee wrote it down, kept beside whatever was corrected later. */
-  committee?: { importedAt: string; finishes: { boatId: Id; at: string }[]; codes: Record<Id, string> };
+  committee?: {
+    importedAt: string; finishes: { boatId: Id; at: string }[]; codes: Record<Id, string>;
+    /** 'waiting': entered by itself and not approved yet. 'cleared': the organizer enters the race by hand. */
+    state?: 'waiting' | 'cleared';
+  };
 }
 
 /** Result status codes per RRS Appendix A (standard uppercase codes) */
@@ -637,7 +646,7 @@ export interface Protest {
   /** The result a decision changed, as it was before, so the decision can be taken back. */
   applied?: { raceId: Id; boatId: Id; before: Pick<RaceResult, 'position' | 'status' | 'adjustment'>; match?: MatchResult } | null;
 }
-export interface RegattaNotice { id: Id; no?: number; at: string; title: string; text: string }
+export interface RegattaNotice { id: Id; no?: number; at: string; title: string; text: string; kind?: NoticeKind }
 /** Running the event: the timetable, protest time, protests and the notice board. */
 export interface RegattaOps {
   days: RegattaDay[];
@@ -648,6 +657,8 @@ export interface RegattaOps {
   startsAt: string;
   protests: Protest[];
   notices: RegattaNotice[];
+  /** Pauses in the day, each in front of a race. */
+  breaks: { raceId: Id; label: string }[];
   /** What each boat types to file a protest online. Never published. */
   codes: Record<Id, string>;
   /** Names of the categories scored on their own within a class: juniors, women, masters. */

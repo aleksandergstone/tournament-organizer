@@ -72,7 +72,8 @@ export default function SailingOffice() {
           {state.unknown.length > 0 && <Alert tone="warn">{t('office.unknown', { n: state.unknown.length })}</Alert>}
           {records.length === 0 ? <p className="muted">{t('office.noRecords')}</p> : (
             <ul className="race-list">{records.map(s => {
-              const done = s.race.done;
+              const race = domain.races?.find(r => r.id === s.race.id);
+              const done = race ? race.status === 'finished' : s.race.done;
               const diff = panelDiff(domain, s), doubts = compareFinish(s);
               const codes = Object.entries(s.codes).map(([b, c]) => `${domain.boats?.find(x => x.id === b)?.sailNumber || sideName(domain, b)} ${c}`).join(', ');
               const ready = s.stage === 'closed' || s.stage === 'running';
@@ -83,7 +84,7 @@ export default function SailingOffice() {
                     <span className="muted race-info">
                       {[done ? '' : t(`office.stage.${s.stage}`), s.startAt ? `${t('sch.start')} ${hourOf(s.startAt)}` : '', t('office.finished', { n: s.finishes.length, total: s.race.boats.length })].filter(Boolean).join(', ')}
                     </span>
-                    {done && !diff.length ? <span className="muted">{t('office.sameAsApp')}</span>
+                    {done && !diff.length ? <span className="muted">{t(race?.committee?.state === 'waiting' ? 'sail.waiting' : 'office.sameAsApp')}</span>
                       : ready && canImport(s) && <button className={done ? 'btn sm' : 'btn sm primary'} onClick={() => take(s, diff.length)}>{t(done ? 'office.importAgain' : 'office.import')}</button>}
                   </div>
                   {codes && <p className="f-hint">{t('office.codes', { list: codes })}</p>}

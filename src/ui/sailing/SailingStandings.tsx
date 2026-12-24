@@ -68,7 +68,7 @@ export default function SailingStandings() {
       {any && categories.map(c => (
         <Panel key={c.cls.id + c.category} title={[all.length > 1 ? c.cls.name : '', c.category].filter(Boolean).join(', ')} sub={t('sail.categoryNote')}>
           <div className="table-wrap"><table>
-            <thead><tr><th className="rank">{t('common.place')}</th><th>{t('sail.sailNumber')}</th><th>{t('sail.crew')}</th><th>{t('sail.club')}</th><th className="num">{t('sail.net')}</th></tr></thead>
+            <thead><tr><th className="rank">{t('sail.place')}</th><th>{t('sail.sailNumber')}</th><th>{t('sail.crew')}</th><th>{t('sail.club')}</th><th className="num">{t('sail.net')}</th></tr></thead>
             <tbody>{c.rows.map(x => <tr key={x.boat.id}><td className="rank">{x.place}</td><td className="name nowrap">{x.boat.sailNumber || '–'}</td><td>{crewNames(x.boat)}</td><td className="muted">{x.boat.club}</td><td className="num"><b>{x.net ?? '–'}</b></td></tr>)}</tbody>
           </table></div>
         </Panel>
@@ -76,7 +76,7 @@ export default function SailingStandings() {
       {clubs.length > 0 && (
         <Panel title={t('sail.clubTable')} sub={t('sail.clubNote', { n: domain.regatta?.clubTop ?? 0 })}>
           <div className="table-wrap"><table>
-            <thead><tr><th className="rank">{t('common.place')}</th><th>{t('sail.club')}</th><th>{t('sail.clubScores')}</th><th className="num">{t('common.points')}</th></tr></thead>
+            <thead><tr><th className="rank">{t('sail.place')}</th><th>{t('sail.club')}</th><th>{t('sail.clubScores')}</th><th className="num">{t('common.points')}</th></tr></thead>
             <tbody>{clubs.map(c => <tr key={c.club}><td className="rank">{c.place}</td><td className="name">{c.club}</td><td className="muted">{c.counted.join(' + ')}</td><td className="num"><b>{c.points}</b></td></tr>)}</tbody>
           </table></div>
         </Panel>

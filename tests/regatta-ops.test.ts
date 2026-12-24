@@ -2,10 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import { blankTournament, type Domain } from '../src/engine/model';
 import { regattaRules } from '../src/engine/sailing-modes';
-import { racePlaces, regattaResults, syncRaces } from '../src/engine/regatta';
-import { addProtest, decideProtest, hourOf, importRecord, movedStarts, officePlan, opsOf, planDays, recordDiff, setStarts, swapStarts, undoDecision } from '../src/engine/regatta-ops';
+import { placeText, racePlaces, regattaResults, syncRaces } from '../src/engine/regatta';
+import { addBreak, addProtest, approvedOnly, approveFinish, blankRace, decideProtest, hourOf, importRecord, movedStarts, officePlan, opsOf, planDays, raceDay, racesInOrder, recordDiff, removeBreak, setStarts, swapStarts, takeFinishes, undoDecision, waitsFor } from '../src/engine/regatta-ops';
 import { boatsAtSea, cleanEntry, officeState, protestTimes, publicLog, shiftStarts, type Entry } from '../src/engine/committee';
 import { buildSnapshot } from '../src/engine/publish';
+import { regattaSections } from '../src/engine/output';
 
 const T = (hm: string, s = 0) => new Date(`2026-06-13T${hm}:${String(s).padStart(2, '0')}`).toISOString();
 function event(): Domain {
@@ -22,24 +23,34 @@ const log = (type: Entry['type'], at: string, more: Partial<Entry> = {}): Entry 
 const raceOf = (d: Domain, cls: string, no = 1) => d.races!.find(r => r.classId === cls && r.number === no)!;
 
 describe('the timetable', () => {
-  it('starts the classes one after another and spreads the races over the days', () => {
-    const d = planDays(event());
-    const list = d.races!.filter(r => r.scheduledStart).sort((a, b) => a.scheduledStart!.localeCompare(b.scheduledStart!));
-    expect(list.map(r => `${r.scheduledStart!.slice(0, 10)} ${hourOf(r.scheduledStart!)} ${r.classId}${r.number}`)).toEqual([
-      '2026-06-13 11:05 a1', '2026-06-13 11:10 b1', '2026-06-13 12:05 a2', '2026-06-13 12:10 b2',
-      '2026-06-14 11:05 a3', '2026-06-14 11:10 b3', '2026-06-14 12:05 a4', '2026-06-14 12:10 b4'].map(x => x));
+  const told = (d: Domain) => { const list = racesInOrder(d); return list.map((r, i) => `${raceDay(r).slice(-2)} ${r.scheduledStart ? hourOf(r.scheduledStart) : raceDay(r) ? waitsFor(list, i) : '-'} ${r.classId}${r.number}`); };
+  it('gives an hour to the first race of a day only and lets the others follow', () => {
+    expect(told(planDays(event()))).toEqual(['13 11:05 a1', '13 start b1', '13 finish a2', '13 start b2', '14 11:05 a3', '14 start b3', '14 finish a4', '14 start b4']);
+  });
+  it('puts a break in front of a race, which then has an hour, and keeps it in place when races swap', () => {
+    const base = planDays(event()), [a2, b2] = [raceOf(base, 'a', 2).id, raceOf(base, 'b', 2).id];
+    const lunch = addBreak(base, a2, 'Lunch');
+    // One turn of 60 minutes after 11:05, and an hour of rest.
+    expect(told(lunch).slice(0, 4)).toEqual(['13 11:05 a1', '13 start b1', '13 13:05 a2', '13 start b2']);
+    expect(regattaSections(lunch, 'schedule')[0].rows!.map(r => r[0])).toEqual(['11:00', expect.any(String), '', '13:00', expect.any(String)]);
+    const swapped = swapStarts(lunch, a2, b2);
+    expect(told(swapped).slice(2, 4)).toEqual(['13 13:05 b2', '13 start a2']);
+    expect(officePlan(swapped).breaks).toEqual([{ raceId: b2, label: 'Lunch' }]);
+    expect(told(removeBreak(lunch, a2))).toEqual(told(base));
+    expect(planDays(lunch).regatta!.breaks).toEqual([]);
   });
   it('leaves out races that would start after the last warning', () => {
     let d = event();
     d = { ...d, regatta: { ...opsOf(d), days: [{ date: '2026-06-13', first: '11:00', last: '12:00', races: 4, protestUntil: '' }] } };
-    expect(planDays(d).races!.filter(r => r.scheduledStart).map(r => r.number).sort()).toEqual([1, 1, 2, 2]);
+    expect(told(planDays(d))).toEqual(['13 11:05 a1', '13 start b1', '13 finish a2', '13 start b2', ' - a3', ' - b3', ' - a4', ' - b4']);
   });
   it('swaps two races and shifts one with everything after it that day', () => {
     let d = planDays(event());
     const [a, b] = [raceOf(d, 'a'), raceOf(d, 'b')];
     d = swapStarts(d, a.id, b.id);
-    expect([hourOf(raceOf(d, 'a').scheduledStart!), hourOf(raceOf(d, 'b').scheduledStart!)]).toEqual(['11:10', '11:05']);
-    const moved = shiftStarts(d.races!.map(r => ({ id: r.id, start: r.scheduledStart! })), a.id, 30, officePlan(d).zone);
+    expect(told(d).slice(0, 3)).toEqual(['13 11:05 b1', '13 start a1', '13 finish a2']);
+    d = setStarts(d, { [a.id]: T('11:10'), [raceOf(d, 'a', 2).id]: T('12:05'), [raceOf(d, 'b', 2).id]: T('12:10') });
+    const moved = shiftStarts(d.races!.map(r => ({ id: r.id, start: r.scheduledStart ?? null })), a.id, 30, officePlan(d).zone);
     expect(Object.keys(moved)).toHaveLength(3); // not the race before it, not tomorrow
     expect(hourOf(moved[a.id])).toBe('11:40');
   });
@@ -149,6 +160,44 @@ describe('from the record to official results', () => {
     expect(points(undoDecision(decided, 'p1'))).toEqual(before);
     const page = JSON.stringify(buildSnapshot({ tournament: decided.tournament, participants: [], matches: [], regatta: { ...decided, regatta: { ...decided.regatta!, codes: { a1: 'SECRET' } } }, slug: 'cup', visibility: 'public', revision: 1 }));
     for (const hidden of ['secret story', 'SECRET', '"600"']) expect(page).not.toContain(hidden);
+  });
+  it('enters a closed finish by itself, waiting for approval, and follows the panel until then', () => {
+    const base = planDays(event());
+    const id = raceOf(base, 'a').id;
+    const fin = (b: string, hm: string) => log('finish', T(hm), { raceIds: [id], boatId: b });
+    const [one, two] = [fin('a1', '11:50'), fin('a2', '11:51')];
+    const run = [log('start', T('11:05'), { raceIds: [id] }), log('code', T('11:06'), { raceIds: [id], boatId: 'a3', code: 'OCS' }), one, two];
+    const shut = log('close', T('11:55'), { raceIds: [id] });
+    const take = (x: Domain, ...l: Entry[]) => takeFinishes(x, officeState(officePlan(x), l, Date.parse(T('12:30'))));
+    const got = (x: Domain) => raceOf(x, 'a').results.map(r => r.position ?? r.status);
+    expect(take(base, ...run)).toBe(base); // still racing
+    const in1 = take(base, ...run, shut);
+    expect(got(in1)).toEqual([1, 2, 'OCS']);
+    expect(raceOf(in1, 'a').committee!.state).toBe('waiting');
+    expect(take(in1, ...run, shut)).toBe(in1);
+    // Two boats exchanged in the panel afterwards: the result follows.
+    const swap = [log('edit', T('11:56'), { target: one.id, boatId: 'a2' }), log('edit', T('11:56', 1), { target: two.id, boatId: 'a1' })];
+    const in2 = take(in1, ...run, shut, ...swap);
+    expect(got(in2)).toEqual([2, 1, 'OCS']);
+    // The public sees no result, and no false start, before the approval.
+    const page = (x: Domain) => buildSnapshot({ tournament: x.tournament, participants: [], matches: [], regatta: x, slug: 'cup', visibility: 'public', revision: 1 }).regatta!;
+    expect([page(in2).results.length, JSON.stringify(page(in2)).includes('OCS')]).toEqual([0, false]);
+    expect(regattaResults(approvedOnly(in2))[0].tables[0].columns).toEqual([]);
+    // Place column: the place or the code. Points for everybody: OCS in a class of 3 scores 4.
+    const ok = approveFinish(in2, id);
+    expect(page(ok).results[0].rows.map(r => [r[0], r.at(-1)])).toEqual([['1', '1'], ['2', '2'], ['OCS', '4']]);
+    // Approved or cleared, the app has the last word.
+    expect(take(ok, ...run, shut)).toBe(ok);
+    const cleared = { ...in2, races: in2.races!.map(r => (r.id === id ? { ...blankRace(r), committee: { ...r.committee!, state: 'cleared' as const } } : r)) };
+    expect(take(cleared, ...run, shut)).toBe(cleared);
+    // Opened again in the panel: the result is taken back. An empty log takes nothing back.
+    expect(raceOf(take(in1, ...run, shut, log('reopen', T('11:58'), { raceIds: [id] })), 'a').status).toBe('scheduled');
+    expect(take(in1)).toBe(in1);
+  });
+  it('writes a place, a place with a penalty, or a code', () => {
+    const r = (boatId: string, position: number | null, status: 'FINISHED' | 'SCP' | 'OCS') => ({ id: boatId, raceId: 'r', boatId, position, status, points: 0 });
+    const list = [r('x', 1, 'FINISHED'), r('y', 2, 'SCP'), r('z', null, 'OCS')];
+    expect(list.map(x => placeText(x, racePlaces(list)))).toEqual(['1', '2 SCP', 'OCS']);
   });
   it('moves boats up in the race list when one ahead is disqualified', () => {
     const list = [['x', 1, 'FINISHED'], ['y', null, 'DSQ'], ['z', 3, 'FINISHED'], ['w', 3, 'FINISHED'], ['v', 5, 'FINISHED']] as const;

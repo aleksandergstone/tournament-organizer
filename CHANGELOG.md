@@ -3,6 +3,26 @@
 All notable changes to Tournament Organizer.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semver.
 
+## Unreleased
+
+### Added
+
+- **Several classes in one starting sequence** — the committee panel starts empty: add a sequence, tick the races in it, then start it.
+- **Breaks in the regatta timetable**, for example for lunch. Only the first warning signal of a day and the first after a break have an hour; the other races follow the one before them.
+- **Notices from the panel and of several kinds** — notice to competitors, change to the sailing instructions, event information, weather, other. The app has its own notice board screen.
+- Two boats can change places in the panel before the race is closed, and the panel has a log out button.
+
+### Changed
+
+- **A finish closed in the panel is entered as the result at once** and waits to be approved, changed or cleared. The public page and the spectators' screen show it as a result only after approval.
+- Race results show the place, or the code of a boat without one, and always the points, also for OCS.
+- PDFs on the public page look like the app's own preview: its colours, header and rounded tables.
+- Every flag comes with its letter or name and what it means. Class flags are white with the first letter of the class, the others keep their shape.
+
+### Fixed
+
+- The series screen kept loading and never showed its table.
+
 ## [1.10.0] — 2026-12-24
 
 ### Added

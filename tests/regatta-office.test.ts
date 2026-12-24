@@ -6,7 +6,7 @@ import { blankTournament, type Domain } from '../src/engine/model';
 import { DEFAULT_RULES, type Boat, type Participant, type ProjectFile, type TimeSystem } from '../src/engine/types';
 import { regattaRules } from '../src/engine/sailing-modes';
 import { correctedTime, crewAt, regattaResults, syncRaces, untimed } from '../src/engine/regatta';
-import { acceptEntry, addProtest, canImport, decideProtest, deskOf, importRecord, isDuelRegatta, officePlan, opsOf, panelDiff, planDays, takeDesk, undoDecision, withHistory } from '../src/engine/regatta-ops';
+import { acceptEntry, addProtest, canImport, decideProtest, deskOf, importRecord, isDuelRegatta, officePlan, opsOf, panelDiff, planDays, setStarts, takeDesk, undoDecision, withHistory } from '../src/engine/regatta-ops';
 import { categoryTables, clubTable, prizeList, regattaSeries } from '../src/engine/regatta-tables';
 import { addRows, entryRows, parseCsv, parseXlsx, readTable } from '../src/engine/table-file';
 import { compareFinish, mayWrite, officeState, publicLog, pushBack, roleLog, type Entry } from '../src/engine/committee';
@@ -180,8 +180,9 @@ describe('the committee and its offices', () => {
     expect(other('p', 'r', 'q', 's')).toEqual([{ boatId: 'q', main: 2, control: 3 }, { boatId: 'r', main: 3, control: 2 }]);
   });
   it('moves the later starts of the day by the delay, and nothing when on time', () => {
-    const planned = Object.fromEntries(d.races!.map(r => [r.id, r.scheduledStart!]));
-    const later = (min: number) => pushBack(see([], T('09:00')), [one], new Date(Date.parse(planned[one]!) + min * 60_000).toISOString(), officePlan(d).zone);
+    const timed = setStarts(d, { [two]: T('12:05') });
+    const planned = Object.fromEntries(timed.races!.map(r => [r.id, r.scheduledStart!]));
+    const later = (min: number) => pushBack(officeState(officePlan(timed), [], Date.parse(T('09:00'))), [one], new Date(Date.parse(planned[one]!) + min * 60_000).toISOString(), officePlan(d).zone);
     expect(later(25)).toEqual({ [two]: new Date(Date.parse(planned[two]!) + 25 * 60_000).toISOString() });
     expect([later(0), later(-5)]).toEqual([{}, {}]);
   });
@@ -201,6 +202,15 @@ describe('the committee and its offices', () => {
     expect(takeDesk(unticked, l)).toBe(unticked);
     const page = JSON.stringify(buildReport({ regatta: got, tournament: got.tournament, participants: [], groups: [], matches: [] }, 'hearings').sections);
     expect(page).toContain('Bosmanat'); expect(page).toContain('15:00');
+  });
+  it('takes a notice from the panel over once, and not one taken back there', () => {
+    const post = log('notice', T('09:00'), { code: 'weather', title: 'Wind 5', text: 'Reef' }), oops = log('notice', T('09:01'), { title: 'Oops' });
+    const l = [post, oops, log('void', T('09:02'), { target: oops.id })];
+    const got = takeDesk(d, l);
+    expect(opsOf(got).notices).toEqual([{ id: post.id, no: 1, at: T('09:00'), title: 'Wind 5', text: 'Reef', kind: 'weather' }]);
+    expect(officePlan(got).taken).toEqual([post.id]);
+    const removed = { ...got, regatta: { ...got.regatta!, notices: [] } };
+    expect(takeDesk(removed, l)).toBe(removed);
   });
   it('lets an online entry in once and publishes nothing private', () => {
     const e = { id: 'reg_1', at: T('08:00'), classId: 'a', sailNumber: 'POL 77', club: 'AZS', sailors: [{ name: 'Ewa', role: 'crew' as const }], categories: ['U17'], contact: 'ewa@example.org', note: 'late arrival', status: 'new' as const };

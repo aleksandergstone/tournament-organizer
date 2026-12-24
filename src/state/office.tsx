@@ -6,7 +6,7 @@ import { isFleetRegatta } from '../engine/sailing-modes';
 import { resolveTarget } from '../engine/publisher';
 import { pullOffice, sendFile, setUpOffice, type SiteEntry, type SiteProtest } from '../engine/publish-client';
 import { officeState, type Entry, type OfficeState } from '../engine/committee';
-import { addProtest, deskOf, isDuelRegatta, movedStarts, officePlan, opsOf, setStarts, takeDesk } from '../engine/regatta-ops';
+import { addProtest, deskOf, isDuelRegatta, movedStarts, officePlan, opsOf, setStarts, takeDesk, takeFinishes } from '../engine/regatta-ops';
 import { getFile } from '../engine/file-store';
 import type { BoatEntry, Protest } from '../engine/types';
 
@@ -58,8 +58,10 @@ export function OfficeFeed({ children }: { children: ReactNode }) {
         const entered = got.entries.filter(e => !seen.has(e.id));
         if (entered.length) update(x => ({ ...x, regatta: { ...opsOf(x), entries: [...opsOf(x).entries, ...entered.map(toEntry)] } }), 'entry.received');
         if (takeDesk(d, got.log) !== d) update(x => takeDesk(x, got.log), 'desk.edit');
-        const moved = movedStarts(d, officeState(officePlan(d), got.log, Date.now()));
+        const seenNow = (x: typeof d) => officeState(officePlan(x), got.log, Date.now());
+        const moved = movedStarts(d, seenNow(d));
         if (Object.keys(moved).length) update(x => setStarts(x, moved), 'race.moved');
+        if (takeFinishes(d, seenNow(d)) !== d) update(x => takeFinishes(x, seenNow(x)), 'race.finish');
       } catch { if (!stopped) setFailed(true); }
       if (!stopped) timer = window.setTimeout(round, POLL_MS);
     };
