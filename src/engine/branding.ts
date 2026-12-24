@@ -87,7 +87,7 @@ export interface Branding {
   regulation: Regulation;
 }
 
-export const DEFAULT_ACCENT = '#1f5eff';
+export const DEFAULT_ACCENT = '#0b5563';
 
 /** Logos are embedded in the project file; keep them small. */
 export const MAX_LOGO_BYTES = 400 * 1024;

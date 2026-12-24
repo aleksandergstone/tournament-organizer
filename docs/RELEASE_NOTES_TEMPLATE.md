@@ -5,7 +5,7 @@ the body of the GitHub Release. Keep it short and concrete — users read this o
 
 ---
 
-# Tournament Organizer <x.y.z>
+# Rundeo <x.y.z>
 
 Released <YYYY-MM-DD> · [Download](#download) · [Changelog](../CHANGELOG.md)
 
@@ -25,9 +25,9 @@ Released <YYYY-MM-DD> · [Download](#download) · [Changelog](../CHANGELOG.md)
 
 | Your system | File | Notes |
 |---|---|---|
-| Windows (x64) | `Tournament-Organizer-<x.y.z>-win-x64.exe` | NSIS installer |
-| macOS (Intel / Apple silicon) | `Tournament-Organizer-<x.y.z>-mac-<arch>.dmg` | Disk image |
-| Linux (x64) | `Tournament-Organizer-<x.y.z>-linux-x86_64.AppImage` | `chmod +x`, then run |
+| Windows (x64) | `Rundeo-<x.y.z>-win-x64.exe` | NSIS installer |
+| macOS (Intel / Apple silicon) | `Rundeo-<x.y.z>-mac-<arch>.dmg` | Disk image |
+| Linux (x64) | `Rundeo-<x.y.z>-linux-x86_64.AppImage` | `chmod +x`, then run |
 
 ## Installation
 
@@ -35,7 +35,7 @@ Released <YYYY-MM-DD> · [Download](#download) · [Changelog](../CHANGELOG.md)
   Windows shows “Unknown publisher” — choose *More info → Run anyway*.
 - **macOS:** open the disk image and drag the app into Applications. The app is not notarized,
   so the first launch needs right-click → *Open*.
-- **Linux:** `chmod +x Tournament-Organizer-<x.y.z>-linux-x86_64.AppImage` and run it.
+- **Linux:** `chmod +x Rundeo-<x.y.z>-linux-x86_64.AppImage` and run it.
 
 ## Upgrading
 

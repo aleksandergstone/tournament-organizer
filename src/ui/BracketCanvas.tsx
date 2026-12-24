@@ -21,12 +21,20 @@ export function BracketCanvas({ matches, pn }: { matches: Match[]; pn: (id: stri
   return (
     <div className="bracket-scroll">
       <div className="bracket-wrap" style={{ width: tree.width, height: tree.height }}>
-        <svg className="bracket-lines" width={tree.width} height={tree.height} aria-hidden="true">
-          {tree.links.map(l => {
+        <svg className="bracket-lines" width={tree.width + 30} height={tree.height} aria-hidden="true">
+          {/* Decided ones last, so the winner's line lies on top. */}
+          {[...tree.links].sort((a, b) => Number(tree.byId.get(a.from)!.decided) - Number(tree.byId.get(b.from)!.decided)).map(l => {
             const from = tree.byId.get(l.from)!, to = tree.byId.get(l.to)!;
             const x0 = from.x + NODE_W, x1 = to.x;
-            return <path key={l.from + l.to} d={`M ${x0} ${from.y + NODE_H / 2} H ${(x0 + x1) / 2} V ${to.y + NODE_H / 2} H ${x1}`} />;
+            return <path key={l.from + l.to} className={from.decided ? 'won' : undefined} pathLength={from.decided ? 1 : undefined} d={`M ${x0} ${from.y + NODE_H / 2} H ${(x0 + x1) / 2} V ${to.y + NODE_H / 2} H ${x1}`} />;
           })}
+          {/* The final has nowhere further to go: its winner's line ends in the disc of the logo. */}
+          {tree.nodes.filter(n => n.decided && tree.links.length > 0 && !tree.links.some(l => l.from === n.id)).map(n => (
+            <g key={n.id}>
+              <path className="won" pathLength={1} d={`M ${n.x + NODE_W} ${n.y + NODE_H / 2} h 24`} />
+              <circle className="cup" cx={n.x + NODE_W + 30} cy={n.y + NODE_H / 2} r={9} />
+            </g>
+          ))}
         </svg>
         {tree.rounds.map((r, i) => (
           <span key={r.round} className="bracket-round" style={{ left: PAD + i * (NODE_W + COL_GAP), width: NODE_W }}>{r.name}</span>

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { overviewScreenForFormat, useApp, Screen } from './state/store';
+import { Mark } from './ui/brand';
 import { APP_NAME, APP_VERSION } from './version';
 import Home from './ui/Home';
 import Wizard from './ui/Wizard';
@@ -161,7 +162,7 @@ export default function App() {
     <OfficeFeed>
       <div className="topbar">
         <button className="brand" onClick={() => go('home')} title={`${APP_NAME} ${APP_VERSION}`}
-          aria-current={screen === 'home' ? 'page' : undefined}>{t('nav.allEvents')}</button>
+          aria-current={screen === 'home' ? 'page' : undefined}><Mark />{t('nav.allEvents')}</button>
         {hasProject && domain.tournament.name ? (
           <button className="topbar-proj" title={t('nav.openTournament')}
             onClick={() => go(overviewScreenForFormat(domain.tournament.format))}>{domain.tournament.name}</button>

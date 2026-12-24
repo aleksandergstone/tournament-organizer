@@ -23,7 +23,7 @@ afterEach(async () => { await setLocale('en'); });
 
 describe('app identity', () => {
   it('uses one product name everywhere it is shown', () => {
-    expect(APP_NAME).toBe('Tournament Organizer');
+    expect(APP_NAME).toBe('Rundeo');
     expect(pkg.build.productName).toBe(APP_NAME);
     expect(pkg.build.nsis.shortcutName).toBe(APP_NAME);
     expect(read('electron/main.cjs')).toContain(`const APP_TITLE = '${APP_NAME}'`);
@@ -31,8 +31,14 @@ describe('app identity', () => {
     expect(read('site/index.html')).toContain(APP_NAME);
   });
 
+  it('keeps the old ids, so a renamed app still finds the tournaments and updates in place', () => {
+    expect(pkg.name).toBe('tournament-organizer');
+    expect(read('electron/main.cjs')).toContain("app.setPath('userData', path.join(app.getPath('appData'), 'tournament-organizer'))");
+    expect(read('android/app/build.gradle')).toContain(`applicationId "${read('capacitor.config.ts').match(/appId: '([^']+)'/)![1]}"`);
+  });
+
   it('names release files after the product and the version', () => {
-    expect(pkg.build.artifactName).toContain('Tournament-Organizer-${version}');
+    expect(pkg.build.artifactName).toContain('Rundeo-${version}');
     for (const dir of [pkg.build.directories]) expect(dir.output).toBe('release');
   });
 

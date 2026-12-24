@@ -14,16 +14,19 @@ export function renderBracketHtml({ nodes, links, rounds, width, height, statusL
   height: number;
   /** A word for an outcome the score does not show, such as a walkover. */
   statusLabel: (status: string) => string;
-  branding: { line: string; surface: string; ink: string; muted: string };
+  /** `win` paints the way of the winners; without it every line is alike. */
+  branding: { line: string; surface: string; ink: string; muted: string; win?: string };
 }): string {
-  const { line, surface, ink, muted } = branding;
+  const { line, surface, ink, muted, win } = branding;
   const byId = new Map(nodes.map(n => [n.id, n]));
 
-  const paths = links.map(l => {
+  // Decided ones last, so the winner's line lies on top.
+  const won = (l: BracketLink) => !!win && !!byId.get(l.from)?.decided;
+  const paths = [...links].sort((a, b) => Number(won(a)) - Number(won(b))).map(l => {
     const from = byId.get(l.from), to = byId.get(l.to);
     if (!from || !to) return '';
     const x0 = from.x + NODE_W;
-    return `<path d="M ${x0} ${from.y + NODE_H / 2} H ${(x0 + to.x) / 2} V ${to.y + NODE_H / 2} H ${to.x}" fill="none" stroke="${line}" stroke-width="1.5"/>`;
+    return `<path d="M ${x0} ${from.y + NODE_H / 2} H ${(x0 + to.x) / 2} V ${to.y + NODE_H / 2} H ${to.x}" fill="none" stroke="${won(l) ? win : line}" stroke-width="${won(l) ? 4 : 1.5}"/>`;
   }).join('');
 
   const heads = rounds.map((r, i) =>

@@ -1,10 +1,10 @@
 {
   "name": "tournament-organizer",
   "private": true,
-  "version": "1.13.0",
-  "description": "Desktop-first offline-first tournament & league organizer",
+  "version": "1.14.0",
+  "description": "Rundeo: run tournaments, leagues and regattas offline",
   "license": "MIT",
-  "author": "Tournament Organizer contributors",
+  "author": "Rundeo contributors",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -48,7 +48,7 @@
   },
   "build": {
     "appId": "com.tournamentorganizer.desktop",
-    "productName": "Tournament Organizer",
+    "productName": "Rundeo",
     "copyright": "MIT — free for everyone, offline by design",
     "directories": {
       "output": "release",
@@ -59,7 +59,7 @@
       "electron/**/*",
       "package.json"
     ],
-    "artifactName": "Tournament-Organizer-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Rundeo-${version}-${os}-${arch}.${ext}",
     "win": {
       "target": [
         "nsis"
@@ -72,7 +72,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Tournament Organizer"
+      "shortcutName": "Rundeo"
     },
     "mac": {
       "target": [

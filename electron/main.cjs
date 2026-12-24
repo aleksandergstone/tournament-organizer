@@ -6,7 +6,7 @@ const os = require('os');
 const dgram = require('dgram');
 
 // --- App identity -----------------------------------------------------------
-const APP_TITLE = 'Tournament Organizer';
+const APP_TITLE = 'Rundeo';
 if (process.platform === 'win32') app.setAppUserModelId('com.tournamentorganizer.desktop');
 
 // One instance only: opening a second copy focuses the first window instead of
@@ -17,6 +17,10 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 }
+
+// The folder with everybody's saved events. It is named after the package, so it is pinned:
+// a new product name must never open an empty app.
+app.setPath('userData', path.join(app.getPath('appData'), 'tournament-organizer'));
 
 let win = null;
 
@@ -285,7 +289,7 @@ function startBeacon() {
         const msg = JSON.stringify({
           app: 'tournament-organizer',
           port: SYNC_PORT,
-          name: (published && published.project && published.project.tournament && published.project.tournament.name) || 'Tournament Organizer',
+          name: (published && published.project && published.project.tournament && published.project.tournament.name) || 'Rundeo',
         });
         try { beacon.send(Buffer.from(msg), BEACON_PORT, '255.255.255.255', () => {}); } catch { /* ignore */ }
       };

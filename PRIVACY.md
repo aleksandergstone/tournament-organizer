@@ -1,6 +1,6 @@
 # Privacy
 
-Tournament Organizer is an offline desktop application. Short version: **your tournament data
+Rundeo is an offline desktop application. Short version: **your tournament data
 stays on your computer.**
 
 ## What the app stores

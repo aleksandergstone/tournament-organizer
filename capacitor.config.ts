@@ -5,7 +5,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'app.tournamentorganizer',
-  appName: 'Tournament Organizer',
+  appName: 'Rundeo',
   webDir: 'dist',
   // The app is offline by design: everything stays on the device, so no
   // server URL and no remote allow-list.

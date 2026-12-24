@@ -5,6 +5,7 @@ import { knockoutPlaces, podium } from '../engine/bracket-view';
 import { matchCounts } from '../engine/display';
 import { describeAudit } from '../engine/audit';
 import { Collapse, Empty, Meta, Page, Panel } from './kit';
+import { Way } from './brand';
 import { useT, num } from '../i18n';
 
 export default function Overview() {
@@ -41,6 +42,7 @@ export default function Overview() {
           { label: tr('common.played'), value: `${played}/${total}` },
           { label: tr('overview.open'), value: open },
         ]} />
+        <Way done={played} total={total} />
         <div className="next-step">
           <p>{next.why}</p>
           <button className="btn primary" onClick={() => go(next.to)}>{next.label}</button>

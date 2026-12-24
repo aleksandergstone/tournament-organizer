@@ -67,7 +67,7 @@ if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)((?:-[0-9A-Za-z
 }
 $variant = if ($Debug) { 'debug' } else { 'release' }
 $built = Join-Path $root "android\app\build\outputs\apk\$variant\app-$variant.apk"
-$target = Join-Path $root "release\Tournament-Organizer-$version-android-$variant.apk"
+$target = Join-Path $root "release\Rundeo-$version-android-$variant.apk"
 
 # 4. The APK must carry the bundle that was just built.
 #

@@ -61,7 +61,7 @@ const CASES = [
   ['artifact name loses the version', () => {
     const p = path.join(tmp, 'package.json');
     const j = JSON.parse(readFileSync(p, 'utf8'));
-    j.build.artifactName = 'Tournament-Organizer.${ext}';
+    j.build.artifactName = 'Rundeo.${ext}';
     writeFileSync(p, JSON.stringify(j, null, 2));
   }, 1],
 ];

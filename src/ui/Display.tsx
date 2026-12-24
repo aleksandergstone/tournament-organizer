@@ -31,9 +31,9 @@ function BigMatch({ label, m }: { label: string; m: DisplayMatch | null }) {
     <div className="display-card">
       <div className="display-label">{label} · {m.roundName}{m.resource ? ` · ${m.resource}` : ''}</div>
       <div className="display-teams">
-        <span>{m.home}</span><b>{m.homeScore ?? '–'}</b>
+        <span>{m.home}</span><b>{m.homeScore ?? ''}</b>
         <span className="display-vs">:</span>
-        <b>{m.awayScore ?? '–'}</b><span>{m.away}</span>
+        <b>{m.awayScore ?? ''}</b><span>{m.away}</span>
       </div>
       <div className="display-status">{m.status === 'scheduled' && m.startsAt ? t('disp.startsAt', { time: clock(m.startsAt) }) : statusLabel(m.status)}</div>
     </div>
@@ -103,7 +103,7 @@ function SectionView({ x }: { x: Section }) {
       {x.text && <p className="display-text">{x.text}</p>}
       {/* Already cleaned by safeHtml on its way into the snapshot. */}
       {x.html && <div className="display-prose" dangerouslySetInnerHTML={{ __html: x.html }} />}
-      {x.bracket && <div className="display-scroll" style={{ zoom: growth(x.bracket) }} dangerouslySetInnerHTML={{ __html: renderBracketHtml({ ...x.bracket, statusLabel: s => (['walkover', 'overtime', 'draw', 'interrupted'].includes(s) ? statusLabel(s) : ''), branding: { line: '#33486b', surface: '#0f1829', ink: '#f4f7fb', muted: '#8fa3bf' } }) }} />}
+      {x.bracket && <div className="display-scroll" style={{ zoom: growth(x.bracket) }} dangerouslySetInnerHTML={{ __html: renderBracketHtml({ ...x.bracket, statusLabel: s => (['walkover', 'overtime', 'draw', 'interrupted'].includes(s) ? statusLabel(s) : ''), branding: { line: '#3a7c8a', surface: '#06323c', ink: '#ffffff', muted: '#a4c9d2', win: '#ffc93c' } }) }} />}
     </section>
   );
 }

@@ -2,6 +2,7 @@ import { useApp } from '../../state/store';
 import { boatLabel, raceName, regattaResults } from '../../engine/regatta';
 import { describeFormat } from '../../engine/generate';
 import { Meta, Page, Panel } from '../kit';
+import { Way } from '../brand';
 import { useT } from '../../i18n';
 
 export default function SailingOverview() {
@@ -30,6 +31,7 @@ export default function SailingOverview() {
           { label: t('sail.sailedRaces'), value: `${sailed}/${races.length}` },
           ...((domain.boatClasses ?? []).length > 1 ? [{ label: t('sail.classes'), value: domain.boatClasses!.length }] : []),
         ]} />
+        <Way done={sailed} total={races.length} />
         <div className="next-step">
           <p>{next.why}</p>
           <button className="btn primary" onClick={() => go(next.to)}>{next.label}</button>

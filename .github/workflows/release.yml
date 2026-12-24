@@ -104,7 +104,7 @@ jobs:
           set -euo pipefail
           mkdir -p release
           cp android/app/build/outputs/apk/release/app-release.apk \
-            "release/Tournament-Organizer-${GITHUB_REF_NAME#v}-android.apk"
+            "release/Rundeo-${GITHUB_REF_NAME#v}-android.apk"
       - uses: actions/upload-artifact@v4
         if: env.KEYSTORE != ''
         with:
@@ -148,6 +148,6 @@ jobs:
             gh release upload "$TAG" artifacts/* --clobber
           else
             gh release create "$TAG" artifacts/* \
-              --title "Tournament Organizer $v" \
+              --title "Rundeo $v" \
               --generate-notes
           fi

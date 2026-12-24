@@ -467,7 +467,7 @@ function bracketTreeSections(c: Ctx, matches: Match[], title: string, id: string
     return {
       id: i === 0 ? id : `${id}-${i + 1}`, title: i === 0 ? title : `${title} (${i + 1})`,
       sub: first && i === 0 ? t('doc.knockoutSub') : undefined, pageBreakBefore: rounds.length > 1,
-      bracket: renderBracketHtml({ ...tree, statusLabel: s => matchStatusLabel(s as MatchStatus), branding: c.b }),
+      bracket: renderBracketHtml({ ...tree, statusLabel: s => matchStatusLabel(s as MatchStatus), branding: { ...c.b, win: c.b.accent1 } }),
       note: first && i === 0 ? t('doc.spiderNote') : undefined,
     };
   });

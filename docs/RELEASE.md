@@ -33,7 +33,7 @@ After pushing:
 1. **Actions tab** — the `CI` workflow runs (validate + Windows package).
 2. **Actions tab** — the `Release` workflow runs for the pushed `v1.0.0` tag:
    builds Windows/macOS/Linux, then creates the Release.
-3. **Releases page** — `Tournament Organizer v1.0.0` should list three assets:
+3. **Releases page** — `Rundeo v1.0.0` should list three assets:
    `*-win-x64.exe`, `*-mac-*.dmg`, `*-linux-x86_64.AppImage`.
 
 Verify from the CLI (optional — everything is visible in the GitHub UI):
@@ -88,9 +88,9 @@ The workflow refuses to run if the tag does not match `package.json`.
 
 | Platform | Artifact |
 |---|---|
-| Windows (x64) | `Tournament-Organizer-<v>-win-x64.exe` (NSIS installer) |
-| macOS (x64 + arm64) | `Tournament-Organizer-<v>-mac-{arch}.dmg` |
-| Linux (x64) | `Tournament-Organizer-<v>-linux-x86_64.AppImage` |
+| Windows (x64) | `Rundeo-<v>-win-x64.exe` (NSIS installer) |
+| macOS (x64 + arm64) | `Rundeo-<v>-mac-{arch}.dmg` |
+| Linux (x64) | `Rundeo-<v>-linux-x86_64.AppImage` |
 
 Release notes are generated from the commit history; the CHANGELOG entry is the curated
 human summary. Re-running a failed tag job is safe: artifacts are re-uploaded with `--clobber`.
@@ -112,7 +112,7 @@ workflow. A local build still works:
 
 ```powershell
 npm.cmd run android:toolchain    # once: JDK 21 + Android SDK into tools/
-npm.cmd run android:apk          # release\Tournament-Organizer-<v>-android-release.apk
+npm.cmd run android:apk          # release\Rundeo-<v>-android-release.apk
 ```
 
 - `version:check` also reads `android/app/build.gradle`, so the APK can never carry a different
@@ -130,7 +130,7 @@ npm.cmd run android:apk          # release\Tournament-Organizer-<v>-android-rele
 
 ```powershell
 npm.cmd run dist
-gh release create v1.1.0 release/* --title "Tournament Organizer 1.1.0" --notes-file CHANGELOG.md
+gh release create v1.1.0 release/* --title "Rundeo 1.1.0" --notes-file CHANGELOG.md
 ```
 
 ## Smoke test checklist (before tagging)
@@ -149,7 +149,7 @@ gh release create v1.1.0 release/* --title "Tournament Organizer 1.1.0" --notes-
   in release notes. Adding signing later is a pure packaging change
   (`build.win.certificateFile` / `build.mac.notarize`).
 - **Reproducibility:** `npm ci && npm run dist` from a clean checkout. Icons are committed
-  and regenerable via `build/make-icon.ps1`.
+  and drawn from the logo SVG in the brand kit.
 - **Project files:** never change the `.top.json` format without updating
   `sanitizeImport` / `migrateProject` in `src/engine/validate.ts` and the import tests.
 - **The app stays free.** Do not register a paid tier, a licence, a gate or a purchase

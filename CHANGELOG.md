@@ -1,7 +1,21 @@
 # Changelog
 
-All notable changes to Tournament Organizer.
+All notable changes to Rundeo (until 1.13 called Tournament Organizer).
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semver.
+
+## [1.14.0] — 2026-12-25
+
+### Changed
+
+- **The app is now called Rundeo.** Your tournaments, settings and online addresses stay where they were, and old project files open as before.
+- **A new look for the whole app** — court lines, a wide typeface and one rule: yellow marks the winner's way through the bracket. Light and dark.
+- **The bracket draws the winner's line** from the first match to the title, on screen, on the audience screen and in the documents.
+- Larger score boxes, a clearer audience screen, and pictures of each format when you create a tournament.
+
+### Fixed
+
+- The list of tournaments was squeezed on narrow phones.
+- On the audience screen in dark colours, a team's name vanished while the mouse pointer rested on its row.
 
 ## [1.13.0] — 2026-12-24
 

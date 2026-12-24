@@ -60,7 +60,7 @@ export function installMobileBridge(): boolean {
       const r = await DocumentBridge.savePdf({ filename, html });
       return r.error ? r : { path: filename };
     },
-    printHtml: async (html) => DocumentBridge.printHtml({ html, jobName: 'Tournament Organizer' }),
+    printHtml: async (html) => DocumentBridge.printHtml({ html, jobName: 'Rundeo' }),
     openText: async () => DocumentBridge.openText(),
     openDisplay: async () => needsDesktop,
     lanStart: async () => ({ ok: false, error: t('sync.errNoDesktop') }),

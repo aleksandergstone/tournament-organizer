@@ -1,4 +1,4 @@
-# Tournament Organizer — User Guide
+# Rundeo — User Guide
 
 Everything works offline. Nothing is uploaded anywhere.
 
@@ -23,7 +23,7 @@ automatic generation of sailing notices/instructions is not included.
 
 To build and validate the Windows release, run `npm ci`, then
 `npm run release:check` and `npm run dist:win`. The NSIS installer is written to
-`release/Tournament-Organizer-<version>-win-x64.exe`.
+`release/Rundeo-<version>-win-x64.exe`.
 
 ## Create a tournament
 

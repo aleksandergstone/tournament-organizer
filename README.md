@@ -1,7 +1,7 @@
-# Tournament Organizer
+# Rundeo
 
 **Run your tournament on your own computer.** A free desktop app for the people who organise
-cups, leagues and club nights: create the bracket, enter results as they happen, print final
+cups, leagues, club nights and regattas: create the bracket, enter results as they happen, print final
 standings — **offline, without an account, on your own machine.**
 
 [![CI](https://github.com/aleksandergstone/tournament-organizer/actions/workflows/ci.yml/badge.svg)](https://github.com/aleksandergstone/tournament-organizer/actions/workflows/ci.yml)
@@ -9,7 +9,7 @@ standings — **offline, without an account, on your own machine.**
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **[⬇ Download the latest release](https://github.com/aleksandergstone/tournament-organizer/releases/latest)** ·
-Windows · macOS · Linux · MIT licensed
+Windows · macOS · Linux · Android · MIT licensed
 
 ## What it does
 
@@ -19,7 +19,7 @@ Windows · macOS · Linux · MIT licensed
 - **Brackets that stay correct** — change a result and the bracket recomputes: winners advance,
   results that became impossible are cleared instead of silently kept.
 - **A bracket you can read at a glance** — the single-elimination bracket is drawn as a
-  “spider”: rounds as columns, connector lines, the champion called out. The same picture
+  “spider”: rounds as columns, the winner's line in yellow all the way to the title. The same picture
   prints on its own page.
 - **Result entry made for a venue** — two score fields and a button, plus walkover, unfinished
   and interrupted states, and keyboard navigation (`j`/`k`, `/`, `Enter`).
@@ -35,17 +35,15 @@ Windows · macOS · Linux · MIT licensed
 
 ## Screens
 
-Real screens from the app, generated from a demo tournament — see them all on the
-main site: [tooboxplatform.online](https://tooboxplatform.online/#screens).
+Real screens from the app with a demo tournament. The film and more pictures are on
+[tooboxplatform.online](https://tooboxplatform.online/).
 
 | | |
 |---|---|
-| ![Home with recent projects](site/assets/screens/01-home.png) | ![Groups and knockout](site/assets/screens/04-bracket-groups-knockout.png) |
-| Home — recent projects on this device | Groups + knockout: group results and the seeded KO bracket |
-| ![Standings with qualifiers](site/assets/screens/06-standings.png) | ![Double elimination](site/assets/screens/08-bracket-double-elimination.png) |
-| Standings with tiebreaks and qualifiers | Double elimination: winners, losers and grand final |
-| ![The bracket as a spider](site/assets/screens/13-bracket-single-elimination.png) | ![Final result instead of a table](site/assets/screens/14-standings-final-result.png) |
-| Single elimination, drawn as a bracket spider | A knockout has no points table — here is who is where |
+| ![Bracket with the winners' lines in yellow](docs/images/bracket.webp) | ![Entering a match result](docs/images/results.webp) |
+| The bracket moves on after every result | Type both scores and press Enter |
+| ![Audience screen in the hall](docs/images/display.webp) | ![Regatta table with race points](docs/images/series.webp) |
+| The audience screen changes pages on its own | Regattas scored by the Racing Rules of Sailing |
 
 ## Getting started
 
@@ -61,10 +59,10 @@ Full walkthrough: **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)**.
 
 | Your system | File | Install |
 |---|---|---|
-| Windows (x64) | `Tournament-Organizer-<version>-win-x64.exe` | Run the installer, follow the prompts |
-| macOS (Intel & Apple silicon) | `Tournament-Organizer-<version>-mac-<arch>.dmg` | Open the disk image, drag to Applications |
-| Linux (x64) | `Tournament-Organizer-<version>-linux-x86_64.AppImage` | `chmod +x`, then run it |
-| Android (phone & tablet, Android 7+) | `Tournament-Organizer-<version>-android-release.apk` | Copy the APK to the phone, allow installs from your file manager, tap it |
+| Windows (x64) | `Rundeo-<version>-win-x64.exe` | Run the installer, follow the prompts |
+| macOS (Intel & Apple silicon) | `Rundeo-<version>-mac-<arch>.dmg` | Open the disk image, drag to Applications |
+| Linux (x64) | `Rundeo-<version>-linux-x86_64.AppImage` | `chmod +x`, then run it |
+| Android (phone & tablet, Android 7+) | `Rundeo-<version>-android-release.apk` | Copy the APK to the phone, allow installs from your file manager, tap it |
 
 > **The desktop installers are not code-signed.** Windows shows “Unknown publisher” — choose
 > *More info → Run anyway*. macOS needs right-click → *Open* the first time. This is expected
@@ -163,7 +161,7 @@ npm.cmd run dist:win   # Windows installer only
 ```
 
 Artifacts land in `release/` with the naming convention
-`Tournament-Organizer-<version>-<os>-<arch>.<ext>` (e.g. `Tournament-Organizer-1.0.0-win-x64.exe` NSIS installer).
+`Rundeo-<version>-<os>-<arch>.<ext>` (e.g. `Rundeo-1.0.0-win-x64.exe` NSIS installer).
 See [docs/RELEASE.md](docs/RELEASE.md) for the full version-bump → publish checklist.
 
 ### Build the Android APK
@@ -177,7 +175,7 @@ npm.cmd run android:toolchain
 Then, for every build:
 
 ```powershell
-npm.cmd run android:apk          # signed release APK → release\Tournament-Organizer-<version>-android-release.apk
+npm.cmd run android:apk          # signed release APK → release\Rundeo-<version>-android-release.apk
 npm.cmd run android:apk:debug    # debug APK, no signing needed
 ```
 
@@ -205,7 +203,7 @@ tools\jdk21\bin\keytool.exe -genkeypair -v -keystore android\to-release.keystore
 - Version comes from `package.json` and is displayed in the app (Settings → About, Home footer).
   `npm run version:check` fails if package.json, CHANGELOG.md, the app build and artifact
   names ever disagree.
-- `build/make-icon.ps1` regenerates `build/icon.png` + `build/icon.ico` deterministically
+- `build/icon.png` + `build/icon.ico` are drawn from the logo SVG in the brand kit
   (the generated icons themselves are committed — CI needs them on Linux/macOS runners).
 - Builds are reproducible from a clean checkout: `npm.cmd ci && npm.cmd run dist`.
 

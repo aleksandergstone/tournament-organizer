@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
     show: false,
     paintWhenInitiallyHidden: true,
     backgroundColor: '#f4f5f7',
-    title: 'Tournament Organizer',
+    title: 'Rundeo',
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
 
@@ -118,7 +118,7 @@ app.whenReady().then(async () => {
     }
 
     // 1) Home — recent projects (also the first-run screen for new users)
-    await expectH1('Tournament Organizer');
+    await expectH1('Rundeo');
     await shot('01-home');
 
     // 2) New tournament wizard (intentional onboarding screen)

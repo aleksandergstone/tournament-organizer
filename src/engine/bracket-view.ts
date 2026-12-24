@@ -203,7 +203,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, ch => (
 // Colours come from CSS variables, so the same drawing follows the app theme
 // and the document's branding accent.
 const DEFAULT_COLORS = {
-  acc: '#1f5eff',
+  acc: '#0b5563',
   ink: '#161c24',
   muted: '#697386',
   line: '#c8ced8',

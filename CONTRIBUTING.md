@@ -70,7 +70,7 @@ npm.cmd start     # production build + desktop window (Electron)
   `docs/`, config files.
 - Not tracked: `node_modules/`, `dist/`, `release/`, `logs/`, `.cache/` (see `.gitignore`).
 - `build/icon.png` / `build/icon.ico` are committed on purpose — CI needs them on
-  Linux/macOS runners. Regenerate with `powershell -File build/make-icon.ps1`.
+  Linux/macOS runners. They are drawn from the logo SVG in the brand kit.
 
 ## Launch assets (public presentation)
 

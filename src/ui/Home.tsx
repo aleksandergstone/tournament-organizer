@@ -6,7 +6,8 @@ import { desktop } from '../engine/desktop';
 import { APP_NAME, APP_VERSION } from '../version';
 import { describeEvent } from '../engine/generate';
 import { useT } from '../i18n';
-import { Alert, Empty, Page, Panel, type Tone } from './kit';
+import { Alert, Empty, Panel, type Tone } from './kit';
+import { FloorLines, Way } from './brand';
 import SupportBanner from './SupportBanner';
 
 function when(iso: string, t: ReturnType<typeof useT>): string {
@@ -54,11 +55,19 @@ export default function Home() {
   };
 
   return (
-    <Page title={t('home.recentEvents')} sub={t('app.tagline')}
-      actions={<>
-        <button className="btn" onClick={openFromFile}>{t('home.openFile')}</button>
-        <button className="btn primary" onClick={() => go('tournament-type')}>{t('home.createTournament')}</button>
-      </>}>
+    <>
+    <header className="floor">
+      <FloorLines />
+      <div className="floor-in">
+        <h1>{t('home.recentEvents')}</h1>
+        <p>{t('app.tagline')}</p>
+        <div className="row">
+          <button className="btn primary" onClick={() => go('tournament-type')}>{t('home.createTournament')}</button>
+          <button className="btn" onClick={openFromFile}>{t('home.openFile')}</button>
+        </div>
+      </div>
+    </header>
+    <div className="wrap">
       {err && <Alert tone="err" title={t('home.couldNotOpen')}>{err}</Alert>}
       <Panel>
         {list.length === 0 ? (
@@ -78,6 +87,7 @@ export default function Home() {
                       {t('home.entrants', { n: p.participantCount ?? 0 })}
                       {p.matches > 0 ? `, ${t('home.progress', { played: p.played, total: p.matches })}` : ''}
                     </span>
+                    <Way done={p.played} total={p.matches} />
                   </button>
                   <span className="event-state">
                     <span className={'pill pill-' + status.tone}>{status.label}</span>
@@ -97,6 +107,7 @@ export default function Home() {
         <br />{t('app.footer', { name: APP_NAME, version: APP_VERSION })}
       </p>
       <SupportBanner />
-    </Page>
+    </div>
+    </>
   );
 }
