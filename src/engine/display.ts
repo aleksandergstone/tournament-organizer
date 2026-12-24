@@ -2,6 +2,7 @@
 // Pure: takes the current state, returns exactly what to render. No I/O, no timers.
 import { Match, StandingRow } from './types';
 import { isDormantReset } from './double';
+import { playOrder } from './pairings';
 import { t } from '../i18n';
 
 export type DisplayStatus = 'live' | 'waiting' | 'complete';
@@ -50,8 +51,7 @@ export function upcomingOrder(matches: Match[]): Match[] {
       const bt = b.scheduledAt ?? '';
       if (at && bt && at !== bt) return at < bt ? -1 : 1;
       if (at !== bt) return at ? -1 : 1;          // scheduled first, unscheduled after
-      if (a.round !== b.round) return a.round - b.round;
-      return a.id < b.id ? -1 : 1;
+      return playOrder(a, b) || (a.id < b.id ? -1 : 1);
     });
 }
 

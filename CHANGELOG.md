@@ -3,6 +3,12 @@
 All notable changes to Tournament Organizer.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semver.
 
+## [1.13.0] — 2026-12-24
+
+### Added
+
+- **Matches for places in a knockout** — a third place match, or matches for places 3–8. Choose it in the rules before the draw, or add it on the Bracket screen while the cup is already being played.
+
 ## [1.12.0] — 2026-12-24
 
 ### Changed

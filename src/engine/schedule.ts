@@ -3,6 +3,7 @@
 import { PLAYED } from './display';
 import { Match, VenueResource } from './types';
 import { isDormantReset } from './double';
+import { playOrder } from './pairings';
 import { t } from '../i18n';
 
 export const DEFAULT_DURATION_MIN = 30;
@@ -164,7 +165,7 @@ export function suggestSlots(
     .filter(m => m.result.status !== 'bye' && !PLAYED.has(m.result.status) && !m.scheduledAt && !isDormantReset(m)
       && ((m.homeId && m.awayId) || m.result.status === 'tbd')
       && (!wanted || wanted.has(m.id)))
-    .sort((a, b) => depth(a) - depth(b) || a.round - b.round || matches.indexOf(a) - matches.indexOf(b));
+    .sort((a, b) => depth(a) - depth(b) || playOrder(a, b) || matches.indexOf(a) - matches.indexOf(b));
 
   type Span = { from: number; to: number };
   const busy = new Map<string, Span[]>();   // keyed by place id and by entrant id

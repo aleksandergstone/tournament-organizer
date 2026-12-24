@@ -80,6 +80,8 @@ export interface VenueResource {
  */
 export type DrawResolution = 'none' | 'overtime' | 'replay' | 'penalty' | 'tiebreak';
 
+export type PlacesPlayed = 2 | 4 | 8;
+
 /** How a double-elimination tournament ends. */
 export type DoubleElimEnding =
   | 'single'     // one grand final, no reset
@@ -117,6 +119,8 @@ export interface RuleSet {
   seeding: 'seeded' | 'random' | 'manual';
   /** Only for double-elimination: how the tournament ends. Default 'single'. */
   doubleElimEnding?: DoubleElimEnding;
+  /** Knockout: places up to this one are played for (4 = a third place match). Default 2, the final only. */
+  placesPlayed?: PlacesPlayed;
   groupCount?: number;        // for groups-knockout
   advancePerGroup?: number;   // top N advance
   homeAway?: boolean;         // league double round-robin
@@ -762,7 +766,7 @@ export interface SailingTournamentExt {
 // Provenance of a bracket slot. Deterministic recomputation re-derives every
 // non-manual slot from these links + decided results, so result edits can
 // never leave stale downstream pairings behind.
-export type BracketKind = 'winners' | 'losers' | 'final' | 'group' | 'league' | 'swiss' | 'open';
+export type BracketKind = 'winners' | 'losers' | 'final' | 'place' | 'group' | 'league' | 'swiss' | 'open';
 
 export interface SlotSource {
   w?: string;       // winner of match id
@@ -774,6 +778,8 @@ export interface BracketMeta {
   kind: BracketKind;
   srcHome?: SlotSource | null;
   srcAway?: SlotSource | null;
+  /** kind 'place': the better place this match decides. Absent on the matches that lead to one. */
+  place?: 3 | 5 | 7;
   manual?: boolean; // true = placed at generation (round 1 / RR); false = derived, owned by recompute
   eliminatedOnLoss?: boolean;
 }

@@ -49,15 +49,22 @@ export interface BracketTree {
   champion: { matchId: string; name: string } | null;
 }
 
-export type BracketPart = 'winners' | 'losers' | 'grandFinal' | 'thirdPlace' | 'koTree';
+export type BracketPart = 'winners' | 'losers' | 'grandFinal' | 'thirdPlace' | 'fifthPlace' | 'seventhPlace' | 'koTree';
 
 /** One knockout as the separate drawings it is read as. Double elimination has up to four. */
 export function bracketParts(matches: Match[]): { key: BracketPart; matches: Match[] }[] {
   const ko = matches.filter(m => !m.groupId && !isDormantReset(m));
   const kind = (k: string) => ko.filter(m => m.bracket?.kind === k);
   const losers = kind('losers');
+  const places = kind('place');
+  const place = (n?: number) => places.filter(m => m.bracket!.place === n);
   const all: { key: BracketPart; matches: Match[] }[] = losers.length === 0 && kind('final').length === 0
-    ? [{ key: 'koTree', matches: ko }]
+    ? [
+      { key: 'koTree', matches: ko.filter(m => !places.includes(m)) },
+      { key: 'thirdPlace', matches: place(3) },
+      { key: 'fifthPlace', matches: [...place(), ...place(5)] },
+      { key: 'seventhPlace', matches: place(7) },
+    ]
     : [
       { key: 'winners', matches: kind('winners') },
       { key: 'losers', matches: losers },
@@ -256,13 +263,15 @@ export interface KnockoutPlace { place: number; name: string; id: string; }
 
 /**
  * The final order of a decided bracket, best first; empty until the last match
- * is settled. Everyone knocked out in the same round shares a place, because
- * nothing was played to separate them.
+ * is settled. Everyone knocked out in the same round shares a place, unless
+ * a match separates them; those still to play it are left out until it is decided.
  */
 export function knockoutPlaces(
-  matches: Match[],
+  all: Match[],
   nameOf: (id: string | null | undefined) => string,
 ): KnockoutPlace[] {
+  const matches = all.filter(m => m.bracket?.kind !== 'place');
+  const playoffs = all.filter(m => m.bracket?.kind === 'place' && m.result.status !== 'bye');
   const settled = (m?: Match) => !!m && FINISHED.has(m.result.status) && !!m.result.winnerId;
   const loserOf = (m: Match) => (m.result.winnerId === m.homeId ? m.awayId : m.homeId);
   const gf = matches.find(m => m.round === GF_ROUND && m.bracket?.kind === 'final');
@@ -288,13 +297,24 @@ export function knockoutPlaces(
   add(2, loserOf(last));
   if (settled(third)) { add(3, third!.result.winnerId); add(4, loserOf(third!)); }
   const placed = new Set(out.map(p => p.id));
+  let place = out.length + 1;
   for (const round of [...new Set(knockedOut.map(m => m.round))].sort((a, b) => b - a)) {
     const losers = knockedOut.filter(m => m.round === round && settled(m)).map(loserOf)
       .filter((id): id is string => !!id && !placed.has(id));
-    const place = out.length + 1;
-    for (const id of losers) { placed.add(id); add(place, id); }
+    const start = place;
+    place += losers.length;
+    let apart = 0;
+    for (const m of playoffs) {
+      if (settled(m) && !m.bracket!.place) continue; // it only leads to the match that decides
+      for (const id of [m.result.winnerId, loserOf(m)]) {
+        if (!settled(m) || !id || !losers.includes(id)) continue;
+        placed.add(id); add(m.bracket!.place! + (id === m.result.winnerId ? 0 : 1), id); apart++;
+      }
+      if (!settled(m)) for (const id of [m.homeId, m.awayId]) if (id && losers.includes(id)) { placed.add(id); apart++; }
+    }
+    for (const id of losers) if (!placed.has(id)) { placed.add(id); add(start + apart, id); }
   }
-  return out;
+  return out.sort((a, b) => a.place - b.place);
 }
 
 /** The places worth a mention on a screen: the podium, shared third included. */

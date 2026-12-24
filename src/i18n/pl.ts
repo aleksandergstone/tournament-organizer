@@ -2111,6 +2111,16 @@ export const pl: Dict = {
   'disp.onPhone': 'Wyniki na telefonie',
   'disp.noLink': 'Brak połączenia ze stroną. Flagi i starty mogą być nieaktualne.',
   'water.results': 'Wyniki nieoficjalne',
+  'bracket.fifthPlace': 'Mecz o piąte miejsce',
+  'bracket.seventhPlace': 'Mecz o siódme miejsce',
+  'round.places58': 'O miejsca 5–8',
+  'rules.places': 'Mecze o miejsca',
+  'rules.places.2': 'Tylko finał',
+  'rules.places.4': 'Finał i mecz o 3. miejsce',
+  'rules.places.8': 'Finał i mecze o miejsca 3–8',
+  'rules.placesHint': 'O 3. miejsce grają przegrani z półfinałów, o miejsca 5–8 przegrani z ćwierćfinałów.',
+  'bracket.placesLost': 'Usunąć mecze o miejsca, które mają już wyniki?',
+  'audit.places': 'Zmieniono mecze o miejsca',
 };
 
 

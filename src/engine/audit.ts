@@ -19,6 +19,7 @@ const ACTIONS: Record<string, keyof Dict> = {
   'participant.remove': 'audit.participantRemove',
   'rules.edit': 'audit.rulesEdit',
   'format.change': 'audit.formatChange',
+  'bracket.places': 'audit.places',
   'structure.generate': 'audit.structureGenerate',
   'result.edit': 'audit.resultEdit',
   'result.score-draft': 'audit.resultDraft',

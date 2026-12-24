@@ -2120,6 +2120,16 @@ export const en = {
   'disp.onPhone': 'Results on your phone',
   'disp.noLink': 'No connection to the site. Flags and starts may be out of date.',
   'water.results': 'Unofficial results',
+  'bracket.fifthPlace': 'Fifth place match',
+  'bracket.seventhPlace': 'Seventh place match',
+  'round.places58': 'Places 5–8',
+  'rules.places': 'Placement matches',
+  'rules.places.2': 'Final only',
+  'rules.places.4': 'Final and third place match',
+  'rules.places.8': 'Final and matches for places 3–8',
+  'rules.placesHint': 'Semifinal losers play for third place, quarterfinal losers for places 5–8.',
+  'bracket.placesLost': 'Remove placement matches that already have results?',
+  'audit.places': 'Placement matches changed',
 } as const;
 
 export type Dict = { [K in keyof typeof en]: string };

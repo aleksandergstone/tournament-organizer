@@ -2112,6 +2112,16 @@ export const de: Dict = {
   'disp.onPhone': 'Ergebnisse auf dem Handy',
   'disp.noLink': 'Keine Verbindung zur Seite. Flaggen und Starts können veraltet sein.',
   'water.results': 'Inoffizielle Ergebnisse',
+  'bracket.fifthPlace': 'Spiel um Platz 5',
+  'bracket.seventhPlace': 'Spiel um Platz 7',
+  'round.places58': 'Plätze 5–8',
+  'rules.places': 'Platzierungsspiele',
+  'rules.places.2': 'Nur Finale',
+  'rules.places.4': 'Finale und Spiel um Platz 3',
+  'rules.places.8': 'Finale und Spiele um die Plätze 3–8',
+  'rules.placesHint': 'Die Verlierer der Halbfinals spielen um Platz 3, die der Viertelfinals um die Plätze 5–8.',
+  'bracket.placesLost': 'Platzierungsspiele mit vorhandenen Ergebnissen entfernen?',
+  'audit.places': 'Platzierungsspiele geändert',
 };
 
 

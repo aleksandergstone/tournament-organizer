@@ -2111,6 +2111,16 @@ export const es: Dict = {
   'disp.onPhone': 'Resultados en el móvil',
   'disp.noLink': 'Sin conexión con la página. Las banderas y salidas pueden estar desactualizadas.',
   'water.results': 'Resultados no oficiales',
+  'bracket.fifthPlace': 'Partido por el quinto puesto',
+  'bracket.seventhPlace': 'Partido por el séptimo puesto',
+  'round.places58': 'Puestos 5–8',
+  'rules.places': 'Partidos por puestos',
+  'rules.places.2': 'Solo la final',
+  'rules.places.4': 'Final y partido por el 3.er puesto',
+  'rules.places.8': 'Final y partidos por los puestos 3–8',
+  'rules.placesHint': 'Los perdedores de semifinales juegan por el 3.er puesto y los de cuartos por los puestos 5–8.',
+  'bracket.placesLost': '¿Quitar partidos por puestos que ya tienen resultados?',
+  'audit.places': 'Partidos por puestos modificados',
 };
 
 

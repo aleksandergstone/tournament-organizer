@@ -3,14 +3,18 @@
 import { useApp } from '../state/store';
 import { describeEvent, hasBracket } from '../engine/generate';
 import { bracketParts, knockoutPlaces, podium } from '../engine/bracket-view';
+import { setPlaceMatches } from '../engine/elim';
+import { PLAYED } from '../engine/display';
+import type { PlacesPlayed } from '../engine/types';
 import { Empty, Page, Panel } from './kit';
+import { PlacesField } from './modes';
 import { BracketCanvas } from './BracketCanvas';
 import { matchCounts } from '../engine/display';
 import { useT } from '../i18n';
 
 export default function Bracket() {
   const t = useT();
-  const { domain, go } = useApp();
+  const { domain, go, update } = useApp();
   const names = new Map(domain.participants.map(p => [p.id, p.name]));
   const pn = (id: string | null | undefined) => (id ? names.get(id) ?? t('common.unknown') : t('common.tbd'));
   const fmt = domain.tournament.format;
@@ -35,6 +39,17 @@ export default function Bracket() {
   const ko = domain.matches.filter(m => !m.groupId);
   const counts = matchCounts(ko);
   const places = podium(knockoutPlaces(ko, pn));
+  const isPlace = (m: typeof ko[number]) => m.bracket?.kind === 'place';
+  // Every match of a knockout sends one entrant home: four entrants give a third place match, six a fifth.
+  const entrants = ko.filter(m => !isPlace(m) && m.result.status !== 'bye').length + 1;
+  const most = fmt === 'double-elimination' || entrants < 4 ? 0 : entrants < 6 ? 4 : 8;
+  const onPlaces = (placesPlayed: PlacesPlayed) => {
+    const matches = setPlaceMatches(domain.matches, placesPlayed);
+    const kept = new Set(matches.map(m => m.id));
+    if (ko.some(m => !kept.has(m.id) && PLAYED.has(m.result.status)) && !window.confirm(t('bracket.placesLost'))) return;
+    update(d => ({ ...d, matches, tournament: { ...d.tournament, rules: { ...d.tournament.rules, placesPlayed } } }), `bracket.places ${placesPlayed}`);
+  };
+  const inPlay = ko.some(m => m.bracket?.place === 5) ? 8 : ko.some(isPlace) ? 4 : 2;
   return (
     <Page title={t('bracket.title')}
       sub={t('bracket.subPlayed', { format: describeEvent(domain.tournament), played: counts.played, total: counts.total })}
@@ -52,6 +67,7 @@ export default function Bracket() {
           <BracketCanvas matches={p.matches} pn={pn} />
         </Panel>
       ))}
+      {most > 0 && <Panel><PlacesField value={inPlay} most={most} onChange={onPlaces} /></Panel>}
       <p className="table-note">{t('bracket.updateNote')}</p>
     </Page>
   );

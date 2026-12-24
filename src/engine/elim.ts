@@ -1,4 +1,5 @@
-import { Match, Participant, RuleSet } from './types';
+import { t } from '../i18n';
+import { Match, Participant, PlacesPlayed, RuleSet, SlotSource } from './types';
 import { bracketPairs, mkMatch, nextPow2, orderParticipants, roundNameElim } from './pairings';
 import { recomputeBracket } from './recompute';
 
@@ -29,7 +30,46 @@ export function genSingleElim(ps: Participant[], rules: RuleSet, opts?: { order?
     matches.push(...arr);
     prev = arr;
   }
-  return { matches: recomputeBracket(matches) };
+  return { matches: setPlaceMatches(recomputeBracket(matches), rules.placesPlayed ?? 2) };
+}
+
+/**
+ * Adds or removes the matches for third place and for places 5–8 of a single
+ * elimination, also when it is already being played. Everything else, and the
+ * matches for places that stay, keeps its results.
+ */
+export function setPlaceMatches(matches: Match[], played: PlacesPlayed): Match[] {
+  const isPlace = (m: Match) => m.bracket?.kind === 'place';
+  const tree = matches.filter(m => !m.groupId && !isPlace(m));
+  const old = matches.filter(isPlace);
+  const last = Math.max(...tree.map(m => m.round));
+  // A free pass has no loser, so nobody comes from it.
+  const losers = (round: number): SlotSource[] => tree.filter(m => m.round === round && m.result.status !== 'bye').map(m => ({ l: m.id }));
+  const out: Match[] = [];
+  const add = (round: number, name: string, srcHome: SlotSource, srcAway: SlotSource, place?: 3 | 5 | 7): Match => {
+    const same = old.find(m => m.bracket!.place === place
+      && JSON.stringify([m.bracket!.srcHome, m.bracket!.srcAway]) === JSON.stringify([srcHome, srcAway]));
+    const m = same ?? mkMatch(round, name, null, null);
+    if (!same) m.bracket = { kind: 'place', place, eliminatedOnLoss: true, srcHome, srcAway };
+    out.push(m);
+    return m;
+  };
+  if (played === 8) {
+    const q = losers(last - 2);
+    const semi = (a: SlotSource, b: SlotSource) => add(last - 1, t('round.places58'), a, b);
+    const fifth = (a: SlotSource, b: SlotSource) => add(last, t('bracket.fifthPlace'), a, b, 5);
+    if (q.length === 4) {
+      const one = semi(q[0], q[1]), two = semi(q[2], q[3]);
+      add(last, t('bracket.seventhPlace'), { l: one.id }, { l: two.id }, 7);
+      fifth({ w: one.id }, { w: two.id });
+    } else if (q.length === 3) fifth(q[0], { w: semi(q[1], q[2]).id }); // the loser of the other match is seventh
+    else if (q.length === 2) fifth(q[0], q[1]);
+  }
+  const s = losers(last - 1);
+  if (played >= 4 && s.length === 2) add(last, t('bracket.thirdPlace'), s[0], s[1], 3);
+  const rest = matches.filter(m => !isPlace(m));
+  const at = rest.findIndex(m => !m.groupId && m.round === last);
+  return recomputeBracket([...rest.slice(0, at), ...out, ...rest.slice(at)]);
 }
 
 // Back-compat: full deterministic recompute from provenance links.

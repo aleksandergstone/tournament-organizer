@@ -450,7 +450,7 @@ function bracketSections(c: Ctx): Section[] {
     sections.push({
       id: 'champion', title: t('doc.result'),
       columns: [{ key: 'place', label: t('common.place') }, { key: 'name', label: participantLabel(c.t) }],
-      rows: places.slice(0, 4).map(p => [p.place, p.name]),
+      rows: places.slice(0, matches.some(m => m.bracket?.place === 5) ? 8 : 4).map(p => [p.place, p.name]),
     });
   }
   return sections;
@@ -466,7 +466,7 @@ function bracketTreeSections(c: Ctx, matches: Match[], title: string, id: string
     });
     return {
       id: i === 0 ? id : `${id}-${i + 1}`, title: i === 0 ? title : `${title} (${i + 1})`,
-      sub: first && i === 0 ? t('doc.knockoutSub') : undefined, pageBreakBefore: true,
+      sub: first && i === 0 ? t('doc.knockoutSub') : undefined, pageBreakBefore: rounds.length > 1,
       bracket: renderBracketHtml({ ...tree, statusLabel: s => matchStatusLabel(s as MatchStatus), branding: c.b }),
       note: first && i === 0 ? t('doc.spiderNote') : undefined,
     };

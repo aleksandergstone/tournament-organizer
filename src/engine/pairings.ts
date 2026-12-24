@@ -96,6 +96,12 @@ export function decidedWinner(m: Match): string | null {
   return r.winnerId;
 }
 
+/** Rounds in playing order; within a round the matches for places come before the final. */
+export function playOrder(a: Match, b: Match): number {
+  const early = (m: Match) => (m.bracket?.kind === 'place' ? m.bracket.place ?? 9 : 0);
+  return a.round - b.round || early(b) - early(a);
+}
+
 export function roundNameElim(r: number, total: number): string {
   const rem = total - r + 1;
   if (rem === 1) return t('round.final');

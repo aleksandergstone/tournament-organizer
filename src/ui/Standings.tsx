@@ -77,7 +77,7 @@ export default function Standings() {
   const points = hasPointTable(domain.tournament.format);
   const koMs = domain.matches.filter(m => !m.groupId);
   const places = knockoutPlaces(koMs, id => (id ? names.get(id) ?? t('common.unknown') : ''));
-  const rounds = plan ? [...new Set(plan.matches.map(m => m.round))].sort((a, b) => a - b) : [];
+  const rounds = plan ? [...new Set(plan.matches.map(m => m.roundName))] : [];
   const counts = matchCounts(domain.matches);
   const groupsOpen = domain.groups.reduce((n, g) => n + groupTotal(g.id) - groupDone(g.id), 0);
   // Shown only where it decides something: a tie-break nobody can see looks like a mistake.
@@ -206,8 +206,8 @@ export default function Standings() {
               {rounds.length === 0 && <p className="f-hint">{t('st.noRounds')}</p>}
               {rounds.map(r => (
                 <div key={r} style={{ marginBottom: 12 }}>
-                  <b>{plan.matches.find(m => m.round === r)?.roundName ?? t('bracket.koRoundN', { n: r })}</b>
-                  {plan.matches.filter(m => m.round === r).map(m => (
+                  <b>{r}</b>
+                  {plan.matches.filter(m => m.roundName === r).map(m => (
                     <div className="bmatch" key={m.id}>
                       <div className="nm">
                         <span>{m.homeId ? names.get(m.homeId) ?? t('common.unknown') : t('common.tbd')}</span>

@@ -14,7 +14,7 @@ import {
 } from '../engine/mode-info';
 import { presetsFor, activePresetId, type Preset } from '../engine/presets';
 import { isSailingFormat } from '../engine/sailing-modes';
-import { CUSTOM_STAGES, GENERATED_CUSTOM_STAGES, type CustomStage, type DrawResolution, type RuleSet, type TiebreakKey, type ValidationIssueLike } from '../engine/types';
+import { CUSTOM_STAGES, GENERATED_CUSTOM_STAGES, type CustomStage, type DrawResolution, type PlacesPlayed, type RuleSet, type TiebreakKey, type ValidationIssueLike } from '../engine/types';
 import { describeFormat } from '../engine/generate';
 import { Field, Panel, Switch, Alert, Collapse, NumberInput } from './kit';
 import { useT, type Dict } from '../i18n';
@@ -561,6 +561,17 @@ function GroupSettings({ format, rules, set, count, err }: {
   );
 }
 
+export function PlacesField({ value = 2, onChange, most = 8 }: { value?: PlacesPlayed; onChange: (v: PlacesPlayed) => void; most?: number }) {
+  const t = useT();
+  return (
+    <Field field="placesPlayed" label={t('rules.places')} hint={t('rules.placesHint')}>
+      <select value={value} onChange={e => onChange(Number(e.target.value) as PlacesPlayed)}>
+        {([2, 4, 8] as const).filter(n => n <= most).map(n => <option key={n} value={n}>{t(`rules.places.${n}`)}</option>)}
+      </select>
+    </Field>
+  );
+}
+
 /** How many Swiss rounds make sense for this field: enough for one winner, never a rematch. */
 function roundsHint(count: number | null | undefined, t: ReturnType<typeof useT>): string | undefined {
   if (typeof count !== 'number' || count < 2) return undefined;
@@ -634,6 +645,7 @@ export function SettingsForMode({ format, rules, set, count, issues = [], groups
                   <option value="manual">{t('rules.seedingManual')}</option>
                 </select>
               </Field>
+              {live('placesPlayed') ? <PlacesField value={rules.placesPlayed} onChange={placesPlayed => set({ placesPlayed })} /> : null}
               {fieldRule(format, 'overtimeAllowed') ? (
                 <Switch field="overtimeAllowed" checked={!!rules.overtimeAllowed} onChange={v => set({ overtimeAllowed: v })}
                   label={t('rules.overtime')}

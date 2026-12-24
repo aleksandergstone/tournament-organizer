@@ -333,7 +333,7 @@ export function previewStructure(
       push('preview.groupMatches', matches);
       byeRows();
       push('preview.qualifiers', plan.qualifiers);
-      later = Math.max(0, plan.qualifiers - 1);
+      later = planned('single-elimination', plan.qualifiers, rules).played;
       push('preview.koMatches', later);
       if (plan.knockoutByes > 0) push('preview.koByes', plan.knockoutByes);
       if (plan.uneven) notes.push('preview.noteUnevenGroups');
@@ -557,7 +557,7 @@ export const SETTING_FIELDS: Record<SettingGroup, readonly (keyof RuleSet)[]> = 
   // How equal points are separated.
   tiebreak: ['tiebreakOrder'],
   // Who plays whom, and whether extra time exists.
-  seeding: ['seeding', 'overtimeAllowed'],
+  seeding: ['seeding', 'placesPlayed', 'overtimeAllowed'],
   // Group count and who advances.
   groups: ['groupCount', 'advancePerGroup'],
   // How many Swiss rounds.
@@ -685,6 +685,7 @@ const ROLES: Record<ModeClass, Partial<Record<keyof RuleSet, Role>>> = {
   // A bracket is decided by the match result. Points exist for the paperwork.
   bracket: {
     seeding: { status: 'required', affects: 'progression' },
+    placesPlayed: { status: 'optional', affects: 'ranking' },
     overtimeAllowed: { status: 'optional', affects: 'progression' },
     allowDraws: { status: 'optional', affects: 'progression' },
     drawResolution: { status: 'optional', affects: 'progression' },
@@ -726,6 +727,7 @@ const ROLES: Record<ModeClass, Partial<Record<keyof RuleSet, Role>>> = {
     seeding: { status: 'required', affects: 'progression' },
     groupCount: { status: 'required', affects: 'progression' },
     advancePerGroup: { status: 'required', affects: 'progression' },
+    placesPlayed: { status: 'optional', affects: 'ranking' },
     overtimeAllowed: { status: 'advanced', affects: 'progression' },
   },
   // Custom: every combination is on show, and the ones the generator cannot
@@ -757,6 +759,7 @@ const ROLES: Record<ModeClass, Partial<Record<keyof RuleSet, Role>>> = {
 /** What each field does, in one line. Shared: the nuance is in status/affects. */
 const WHY: Record<keyof RuleSet, keyof Dict> = {
   doubleElimEnding: 'double.endingHint',
+  placesPlayed: 'rules.placesHint',
   rounds: 'mode.why.rounds',
   matchLengthMin: 'mode.why.matchLength',
   winPoints: 'mode.why.winPoints',
@@ -803,6 +806,7 @@ medalRace: 'mode.why.medalRace',
  */
 const FIELD_LABELS: Record<keyof RuleSet, keyof Dict> = {
   doubleElimEnding: 'double.endingLabel',
+  placesPlayed: 'rules.places',
   rounds: 'rules.swissRounds',
   matchLengthMin: 'mode.why.matchLength',
   winPoints: 'rules.win',
@@ -1022,10 +1026,10 @@ const EDGE_CASES: Record<ModeClass, readonly (keyof Dict)[]> = {
  * offered can never be mistaken for one that was forgotten.
  */
 const UNSUPPORTED: Record<ModeClass, readonly (keyof Dict)[]> = {
-  bracket: ['mode.no.thirdPlace', 'mode.no.divisions', 'mode.no.wildcards'],
+  bracket: ['mode.no.divisions', 'mode.no.wildcards'],
   table: ['mode.no.thirdPlace', 'mode.no.divisions', 'mode.no.wildcards'],
   rounds: ['mode.no.thirdPlace', 'mode.no.divisions', 'mode.no.wildcards', 'mode.no.cut'],
-  hybrid: ['mode.no.thirdPlace', 'mode.no.divisions'],
+  hybrid: ['mode.no.divisions'],
   fixtures: ['mode.no.multiStage', 'mode.no.thirdPlace', 'mode.no.divisions', 'mode.no.wildcards'],
 };
 
@@ -1040,6 +1044,8 @@ function buildSpec(m: ModeInfo): ModeSpec {
       // No role means the field is not applicable to this mode: it is never
       // rendered, not greyed out and not hidden behind "advanced".
       if (!role || fields.some(x => x.field === f)) continue;
+      // Double elimination has its own choice of endings.
+      if (f === 'placesPlayed' && m.format === 'double-elimination') continue;
       // Two statuses override the shared sentence, because the shared one is
       // written for the mode where the setting actually does the work.
       const why = role.status === 'reporting' ? 'mode.why.reporting'
@@ -1061,7 +1067,7 @@ function buildSpec(m: ModeInfo): ModeSpec {
     tiebreak: TIEBREAK_STMT[cls],
     reporting: REPORTING_STMT[cls],
     edgeCases: EDGE_CASES[cls],
-    unsupported: m.format === 'double-elimination' ? UNSUPPORTED[cls].filter(k => k !== 'mode.no.thirdPlace') : UNSUPPORTED[cls],
+    unsupported: UNSUPPORTED[cls],
     structure: { contains: CONTAINS[cls], excludes: EXCLUDES[cls] },
   };
 }
@@ -1305,6 +1311,9 @@ export function summaryRows(
   }
   if (has('byes')) {
     rows.push({ key: 'mode.sum.bye', value: t('mode.sum.byeValue', { points: rules.byePoints ?? 3 }) });
+  }
+  if (showsField(format, 'placesPlayed') && (rules.placesPlayed ?? 2) > 2) {
+    rows.push({ key: 'rules.places', value: t(`rules.places.${rules.placesPlayed!}`) });
   }
   if (showsField(format, 'overtimeAllowed') && rules.overtimeAllowed) {
     rows.push({ key: 'mode.sum.overtime', value: t('common.yes') });

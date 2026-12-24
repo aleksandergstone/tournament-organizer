@@ -16,6 +16,7 @@
 // After merging, bracket slots are re-derived so a received result can never
 // leave a stale pairing behind.
 import { ProjectFile } from './types';
+import { playOrder } from './pairings';
 import { sailingPart } from './model';
 import { recomputeBracket } from './recompute';
 import { t } from '../i18n';
@@ -89,7 +90,7 @@ export function mergeProjects(local: ProjectFile, remote: ProjectFile): MergeRes
     return m;
   });
   // matches that only exist remotely are appended deterministically
-  const extra = [...remoteById.values()].sort((a, b) => a.round - b.round || (a.id < b.id ? -1 : 1));
+  const extra = [...remoteById.values()].sort((a, b) => playOrder(a, b) || (a.id < b.id ? -1 : 1));
   for (const m of extra) { mergedMatches.push(m); fromRemote.push(m.id); }
 
   const remoteNewer = stamp(remote.tournament?.updatedAt) > stamp(local.tournament?.updatedAt);

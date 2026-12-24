@@ -20,7 +20,7 @@ import { validateTournament } from '../src/engine/validate';
 import { recordResult } from '../src/engine/result';
 import { genSingleElim } from '../src/engine/elim';
 import { genDoubleElim } from '../src/engine/double';
-import { genRoundRobin, genLeague, genGroupsKnockout } from '../src/engine/generate';
+import { genRoundRobin, genLeague, genGroupsKnockout, hasBracket } from '../src/engine/generate';
 import { DEFAULT_RULES, type Match, type Participant, type RuleSet } from '../src/engine/types';
 import { en } from '../src/i18n/en';
 import { pl } from '../src/i18n/pl';
@@ -839,9 +839,9 @@ describe('the mode specification is complete', () => {
   });
 
   it('names the features it does not have, instead of leaving them implied', () => {
-    // Only double elimination can end with a third-place match.
+    // Every mode that ends in a bracket can have a third-place match.
     for (const m of MODES) {
-      if (m.format === 'double-elimination') expect(specFor(m.format).unsupported).not.toContain('mode.no.thirdPlace');
+      if (hasBracket(m.format) || m.format === 'knockout' || m.format === 'group-stage-finals') expect(specFor(m.format).unsupported).not.toContain('mode.no.thirdPlace');
       else expect(specFor(m.format).unsupported, m.format).toContain('mode.no.thirdPlace');
     }
     // Divisions exist nowhere; wildcards only where a group stage exists.
