@@ -3,6 +3,13 @@
 All notable changes to Tournament Organizer.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semver.
 
+## [1.12.0] — 2026-12-24
+
+### Changed
+
+- **The spectator screen shows everything the event page shows** — flags and the countdown on the water, results, standings, timetable, notices, protests, entries, bracket and rules. It turns through them by itself, also without internet.
+- **Results also list races that are not approved yet**, marked as unofficial, on the event page and on the spectator screen.
+
 ## [1.11.0] — 2026-12-24
 
 ### Added

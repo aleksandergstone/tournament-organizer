@@ -11,7 +11,7 @@ import { getFile } from '../engine/file-store';
 import type { BoatEntry, Protest } from '../engine/types';
 
 export const POLL_MS = 12_000;
-interface Feed { state: OfficeState; at: number | null; failed: boolean; on: boolean }
+interface Feed { state: OfficeState; log: Entry[]; at: number | null; failed: boolean; on: boolean }
 const C = createContext<Feed | null>(null);
 
 const toProtest = (p: SiteProtest): Omit<Protest, 'no'> => ({
@@ -20,7 +20,8 @@ const toProtest = (p: SiteProtest): Omit<Protest, 'no'> => ({
 });
 const toEntry = ({ names, ...e }: SiteEntry): BoatEntry => ({ ...e, sailors: names.map(name => ({ name, role: 'crew' as const })), status: 'new' });
 
-export function OfficeFeed({ children }: { children: ReactNode }) {
+/** `watch` only reads: the projector window must not write beside the main one. */
+export function OfficeFeed({ children, watch = false }: { children: ReactNode; watch?: boolean }) {
   const { domain, settings, hasProject, update, setSettings } = useApp();
   const [log, setLog] = useState<Entry[]>([]);
   const [at, setAt] = useState<number | null>(null);
@@ -46,10 +47,11 @@ export function OfficeFeed({ children }: { children: ReactNode }) {
       const target = resolveTarget(now.settings, now.domain.tournament.name);
       try {
         const key = `${target.slug}|${now.setup}`;
-        if (told.current !== key) { await setUpOffice(target, JSON.parse(now.setup)); told.current = key; }
-        const got = await pullOffice(target, opsOf(now.domain).entries.filter(e => e.status !== 'new').map(e => e.id));
+        if (!watch && told.current !== key) { await setUpOffice(target, JSON.parse(now.setup)); told.current = key; }
+        const got = await pullOffice(target, watch ? [] : opsOf(now.domain).entries.filter(e => e.status !== 'new').map(e => e.id));
         if (stopped) return;
         setLog(old => (old.length === got.log.length ? old : got.log)); setAt(Date.now()); setFailed(false);
+        if (watch) { timer = window.setTimeout(round, POLL_MS); return; }
         const d = latest.current.domain;
         const known = new Set(opsOf(d).protests.map(p => p.id));
         const fresh = got.protests.filter(p => !known.has(p.id));
@@ -72,7 +74,7 @@ export function OfficeFeed({ children }: { children: ReactNode }) {
   // PDFs travel on their own, once: they are far too heavy for every publish.
   const files = domain.tournament.files;
   useEffect(() => {
-    if (!hasProject || !settings.publishEnabled || !settings.publishSentAt || !settings.publishSlug) return;
+    if (watch || !hasProject || !settings.publishEnabled || !settings.publishSentAt || !settings.publishSlug) return;
     const slug = settings.publishSlug;
     const want = (files ?? []).map(f => `${slug}/${f.id}`), have = (settings.publishFiles ?? []).filter(k => k.startsWith(`${slug}/`));
     const step = want.find(k => !have.includes(k)) ?? have.find(k => !want.includes(k));
@@ -88,7 +90,7 @@ export function OfficeFeed({ children }: { children: ReactNode }) {
     return () => { stopped = true; };
   }, [hasProject, files, settings.publishEnabled, settings.publishSentAt, settings.publishSlug, settings.publishFiles]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const feed = useMemo(() => ({ state: officeState(officePlan(domain), fleet ? log : [], Date.now()), at, failed, on }), [domain, fleet, log, at, failed, on]);
+  const feed = useMemo(() => ({ state: officeState(officePlan(domain), fleet ? log : [], Date.now()), log, at, failed, on }), [domain, fleet, log, at, failed, on]);
   return <C.Provider value={feed}>{children}</C.Provider>;
 }
 export function useOffice(): Feed { const v = useContext(C); if (!v) throw new Error('no office feed'); return v; }

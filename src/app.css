@@ -613,13 +613,12 @@ tr:hover .cell-input { border-color: var(--line) !important; background: #fff !i
 .display-head { display: flex; align-items: flex-start; gap: 24px; border-bottom: 1px solid #22304a; padding-bottom: 20px; }
 .display-head h1 { font-size: 44px; margin: 0 0 8px; letter-spacing: -.5px; }
 .display-head .muted { color: #8fa3bf; font-size: 19px; }
-.display-right { margin-left: auto; text-align: right; }
+.display-right { text-align: right; }
 .display-pill { display: inline-block; padding: 7px 18px; border-radius: 999px; font-size: 17px; font-weight: 600; }
 .display-pill.live { background: #14532d; color: #86efac; }
 .display-pill.waiting { background: #422006; color: #fcd34d; }
 .display-pill.complete { background: #1e293b; color: #cbd5e1; }
 .display-clock { display: block; font-size: 34px; font-weight: 650; margin-top: 12px; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
-.display-main { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 28px 0; }
 .display-card { background: #131c2e; border: 1px solid #22304a; border-radius: 18px; padding: 24px 28px; min-height: 200px; }
 .display-label { font-size: 15px; color: #8fa3bf; font-weight: 600; }
 .display-teams { display: grid; grid-template-columns: 1fr auto auto auto 1fr; gap: 14px; align-items: baseline; margin-top: 20px; }
@@ -629,11 +628,6 @@ tr:hover .cell-input { border-color: var(--line) !important; background: #fff !i
 .display-vs { color: #64748b; }
 .display-status { margin-top: 16px; font-size: 16px; color: #8fa3bf; }
 .display-none { margin-top: 24px; font-size: clamp(22px, 2.8vw, 36px); color: #7d8ea8; }
-.display-bottom { display: grid; grid-template-columns: 1fr 340px; gap: 24px; align-items: start; }
-.display-standings { background: #131c2e; border: 1px solid #22304a; border-radius: 18px; padding: 20px 26px; }
-.display-standings .display-label { margin-bottom: 10px; }
-.display-standings table { font-size: 23px; }
-.display-standings th, .display-standings td { border-color: #22304a; padding: 9px 10px; }
 .display-meta { color: #cbd5e1; font-size: 15px; }
 .display-meta .muted { color: #7d8ea8; }
 .display-root .btn { background: #1e293b; color: #e2e8f0; border-color: #334155; }
@@ -646,7 +640,6 @@ tr:hover .cell-input { border-color: var(--line) !important; background: #fff !i
      min-content, so one long word in a German card still widens the column.
      minmax(0, 1fr) is the track that actually allows shrinking. */
   .hero-steps { grid-template-columns: minmax(0, 1fr); }
-  .display-main, .display-bottom { grid-template-columns: minmax(0, 1fr); }
   .display-head h1 { font-size: 30px; }
   .topbar { height: auto; padding: 6px 10px; flex-wrap: wrap; }
   /* The menu moves under the bar and wraps, so every entry stays in sight. */
@@ -1243,10 +1236,7 @@ tr.inactive td { color: var(--muted); }
 .place-list { list-style: none; margin: 0; padding: 0; columns: 260px; }
 .place-list li { padding: 4px 0; break-inside: avoid; }
 .place-list b { display: inline-block; min-width: 28px; font-variant-numeric: tabular-nums; }
-.display-finish { list-style: none; margin: 16px 0 0; padding: 0; font-size: clamp(18px, 2.1vw, 30px); line-height: 1.5; }
-.display-finish b { display: inline-block; min-width: 1.4em; color: #8fa3bf; }
 .display-card .display-teams:has(+ .display-status) { font-size: clamp(22px, 2.6vw, 38px); font-weight: 620; }
-.display-regatta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 24px; margin-bottom: 20px; }
 /* The settings of one mode: short titled groups in a single panel. */
 .rule-group { padding: 14px 0; border-bottom: 1px solid var(--line); }
 .rule-group:first-child { padding-top: 0; }
@@ -1261,9 +1251,7 @@ tr.inactive td { color: var(--muted); }
 @media (max-width: 600px) { .grid2, .grid3 { grid-template-columns: minmax(0, 1fr); } }
 :root[data-theme="dark"] { color-scheme: dark; }
 .display-pill { white-space: nowrap; }
-@media (max-width: 600px) { .display-bottom .display-standings td:nth-child(3), .display-bottom .display-standings td:nth-child(4) { display: none; } }
 .class-block + .class-block { margin-top: 14px; }
-.display-main > :only-child { grid-column: 1 / -1; }
 /* The total stays in sight while the races scroll. */
 .keep-last th:last-child, .keep-last td:last-child { position: sticky; right: 0; background: var(--panel); }
 /* The online page's header, in the colours of the site rather than of the app. */
@@ -1288,3 +1276,52 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
 .checks { grid-column: 1 / -1; border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .checks legend { padding: 0 0 6px; font-weight: 600; font-size: var(--fs-sm); }
 .checks label { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; }
+/* The hall screen: what is happening now on the left, the pages of the public site in turn on the right. */
+.display-root { display: flex; flex-direction: column; box-sizing: border-box; color-scheme: dark; }
+.display-logo { height: 84px; max-width: 200px; object-fit: contain; background: #fff; border-radius: 10px; padding: 6px; }
+.display-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(320px, 27vw) minmax(0, 1fr); gap: 24px; padding-top: 22px; }
+.display-side { display: flex; flex-direction: column; gap: 18px; min-height: 0; overflow: auto; }
+.display-side > * { flex-shrink: 0; }
+.display-side .muted, .display-slides .muted { color: #a3b4cc; margin: 4px 0; }
+.display-slides .muted { font-size: 17px; }
+.display-side .display-card { min-height: 0; padding: 18px 22px; }
+.display-side h2 { margin: 0 0 10px; font-size: 24px; }
+.display-side h3 { margin: 0; font-size: 21px; }
+.display-side p { margin: 4px 0; font-size: 17px; }
+.display-side table { font-size: 18px; }
+.display-race { border-top: 1px solid #22304a; padding: 12px 0; }
+.display-count { font-size: 46px; font-variant-numeric: tabular-nums; margin-left: 6px; }
+.display-flags, .display-next { list-style: none; margin: 0 0 10px; padding: 0; font-size: 18px; }
+.display-flags li { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-weight: 600; }
+.display-flags .flag { width: 48px; display: block; }
+.display-next li { padding: 5px 0; }
+.display-dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 8px; border: 1px solid #fff6; }
+.display-warn { background: #422006; color: #fcd34d; border-radius: 10px; padding: 10px 14px; }
+.display-qr { display: flex; align-items: center; gap: 14px; margin: 0 0 0 auto; font-size: 18px; font-weight: 600; }
+.display-qr img { border-radius: 8px; }
+.display-qr .muted { display: block; font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
+.display-slides { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #131c2e; border: 1px solid #22304a; border-radius: 18px; }
+.display-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 14px; border-bottom: 1px solid #22304a; }
+.display-tabs button { background: none; border: 0; border-radius: 8px; color: #cbd5e1; font: inherit; font-size: 16px; padding: 8px 14px; cursor: pointer; }
+.display-tabs button:hover { background: #1e293b; }
+.display-tabs button[aria-current="true"] { background: #f4f7fb; color: #0b1220; font-weight: 600; }
+.display-tabs .display-hold { margin-left: auto; color: #a3b4cc; }
+.display-box { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px 24px; }
+.display-section + .display-section { margin-top: 26px; }
+.display-section h3 { margin: 0 0 8px; font-size: 26px; }
+.display-section table { font-size: 21px; }
+.display-root table { width: 100%; border-collapse: collapse; }
+.display-root th, .display-root td { border-color: #22304a; padding: 8px 10px; text-align: left; background: none; }
+.display-root th { color: #a3b4cc; font-size: .75em; }
+.display-root .n { text-align: right; font-variant-numeric: tabular-nums; }
+.display-scroll { overflow-x: auto; }
+.display-text { white-space: pre-line; font-size: 20px; line-height: 1.5; }
+.display-prose { font-size: 19px; line-height: 1.55; max-width: 80ch; }
+.display-prose img { max-width: 100%; }
+.display-side .display-teams { grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, 1fr); gap: 8px; }
+.display-side .display-teams span { font-size: 20px; overflow-wrap: anywhere; }
+@media (min-width: 901px) { .display-root { height: 100vh; } }
+@media (max-width: 900px) { .display-root { padding: 16px; } .display-body { grid-template-columns: minmax(0, 1fr); } .display-side, .display-box { overflow: visible; } .display-box { padding: 14px; } .display-head { flex-wrap: wrap; } }
+.display-head > :not(.display-qr) + .display-right { margin-left: auto; }
+/* The countdown stays in sight while the column moves. */
+.display-starts { position: sticky; top: 0; background: #131c2e; }

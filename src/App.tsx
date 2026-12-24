@@ -86,7 +86,7 @@ function DisplayWindow() {
     window.addEventListener('storage', load);
     return () => window.removeEventListener('storage', load);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return hasProject ? <Display /> : null;
+  return hasProject ? <OfficeFeed watch><Display /></OfficeFeed> : null;
 }
 
 export default function App() {
@@ -154,7 +154,7 @@ export default function App() {
   }, [hasProject, domain, update, go, setFocusMatch]);
 
   if (window.location.hash === '#display') return <DisplayWindow />;
-  if (screen === 'display' && hasProject) return <Display />;
+  if (screen === 'display' && hasProject) return <OfficeFeed><Display /></OfficeFeed>;
 
   const inProject = hasProject && !APP_SCREENS.has(screen);
   return (

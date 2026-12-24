@@ -1,24 +1,28 @@
 // Display Mode — a big, calm screen for a projector, TV or second monitor.
 // Read-only by design: it shows what is happening now, what is next, and the
-// standings. It updates by itself because it reads the same local state as the
-// rest of the app; nothing is entered here.
-import { useEffect, useMemo, useState } from 'react';
+// same pages as the public site. It updates by itself because it reads the same local
+// state as the rest of the app; nothing is entered here.
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import QRCode from 'qrcode';
 import { overviewScreenForFormat, useApp } from '../state/store';
 import { isNativeApp } from '../engine/mobile-bridge';
 import { buildDisplay, DisplayMatch } from '../engine/display';
 import { hasPointTable } from '../engine/generate';
 import { knockoutPlaces, podium } from '../engine/bracket-view';
 import { desktop } from '../engine/desktop';
-import { useT, num } from '../i18n';
+import { useT } from '../i18n';
 import { statusLabel } from './kit';
-import type { Domain } from '../engine/model';
-import { boatLabel, raceName, regattaResults } from '../engine/regatta';
+import { useOffice } from '../state/office';
+import { dayOf, flagSvg, flagWords, officeState, publicLog, type OfficePlan, type OfficeState } from '../engine/committee';
+import { clock, displaySlides, finishTable, nextSlide, nextStarts, whenText, type Section, type Slide } from '../engine/display-slides';
+import { renderBracketHtml } from '../engine/bracket-html';
+import { fmtDateFull } from '../engine/output';
+import { publicUrl, type PublicTable } from '../engine/publish';
+import { resolveTarget, snapshotFor } from '../engine/publisher';
+import { PUBLISH_ENDPOINT } from '../engine/publish-slug';
+import { brandingOf } from '../engine/branding';
 import { isFleetRegatta } from '../engine/sailing-modes';
 import { approvedOnly } from '../engine/regatta-ops';
-
-function clockText(d: Date): string {
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
 
 function BigMatch({ label, m }: { label: string; m: DisplayMatch | null }) {
   const t = useT();
@@ -31,57 +35,135 @@ function BigMatch({ label, m }: { label: string; m: DisplayMatch | null }) {
         <span className="display-vs">:</span>
         <b>{m.awayScore ?? '–'}</b><span>{m.away}</span>
       </div>
-      <div className="display-status">{m.status === 'scheduled' && m.startsAt ? t('disp.startsAt', { time: clockText(new Date(m.startsAt)) }) : statusLabel(m.status)}</div>
+      <div className="display-status">{m.status === 'scheduled' && m.startsAt ? t('disp.startsAt', { time: clock(m.startsAt) }) : statusLabel(m.status)}</div>
     </div>
   );
 }
 
-/** The hall screen of a regatta: the last race, the next one and the tables. */
-function RegattaBoard({ d }: { d: Domain }) {
-  const t = useT();
-  const boats = new Map((d.boats ?? []).map(b => [b.id, b]));
-  const races = (d.races ?? []).filter(r => r.status !== 'cancelled');
-  const done = races.filter(r => r.status === 'finished');
-  const last = done[done.length - 1];
-  const next = races.find(r => r.status !== 'finished');
-  const tables = regattaResults(d).flatMap(r => (r.places
-    ? [{ key: r.cls.id, title: r.cls.name, rows: r.places.map(p => ({ id: p.boatId, place: p.place, net: r.tables.length > 1 ? null : r.tables[0].rows.find(x => x.boatId === p.boatId)?.netPoints ?? null })) }]
-    : r.tables.filter(x => x.columns.length > 0).map(x => ({ key: x.key, title: `${r.cls.name}, ${x.title}`, rows: x.rows.map(p => ({ id: p.boatId, place: p.rank, net: p.netPoints as number | null })) }))));
+const Dot = ({ plan, classId }: { plan: OfficePlan; classId: string }) => <i className="display-dot" style={{ background: plan.classes.find(c => c.id === classId)?.color }} />;
+
+function Table({ x }: { x: PublicTable }) {
   return (
-    <>
-      <section className="display-main">
-        <div className="display-card">
-          <div className="display-label">{t('sail.lastRace')}{last ? `: ${raceName(d, last)}` : ''}</div>
-          {last ? (
-            <ol className="display-finish">
-              {last.results.filter(r => r.position).sort((a, b) => a.position! - b.position!).slice(0, 3)
-                .map(r => <li key={r.boatId}><b>{r.position}</b> {boatLabel(boats.get(r.boatId))}</li>)}
-            </ol>
-          ) : <div className="display-none">–</div>}
-        </div>
-        <div className="display-card">
-          <div className="display-label">{t('sail.upNext')}</div>
-          {next ? <><div className="display-teams">{raceName(d, next)}</div><div className="display-status">{t('sail.starters', { n: next.results.length })}</div></>
-            : <div className="display-none">{races.length ? t('sail.nextDone') : '–'}</div>}
-        </div>
-      </section>
-      <section className="display-regatta">
-        {tables.length === 0 ? <div className="display-none">{t('sail.noResults')}</div> : tables.map(x => (
-          <div className="display-standings" key={x.key}>
-            <div className="display-label">{x.title}</div>
-            <table><tbody>{x.rows.slice(0, 10).map(r => (
-              <tr key={r.id}><td>{r.place}</td><td>{boatLabel(boats.get(r.id))}</td>{r.net !== null && <td><b>{t('disp.pts', { n: num(r.net) })}</b></td>}</tr>
-            ))}</tbody></table>
-          </div>
-        ))}
-      </section>
-    </>
+    <div className="display-scroll"><table>
+      <thead><tr>{x.columns.map((c, i) => <th key={i} className={c.right ? 'n' : ''}>{c.label}</th>)}</tr></thead>
+      <tbody>{x.rows.map((r, k) => <tr key={k}>{r.map((v, i) => <td key={i} className={x.columns[i]?.right ? 'n' : ''}>{x.columns[i]?.bold ? <b>{v}</b> : v}</td>)}</tr>)}</tbody>
+    </table></div>
+  );
+}
+
+/** What is happening afloat: flags, the countdown, boats finishing and the next starts. */
+function Water({ plan, state, now }: { plan: OfficePlan; state: OfficeState; now: number }) {
+  const t = useT();
+  const stage = (x: string) => state.races.filter(s => s.stage === x);
+  const seq = stage('sequence').sort((a, b) => Date.parse(a.startAt!) - Date.parse(b.startAt!));
+  const racing = [...stage('running'), ...stage('closed').filter(s => !s.race.done)];
+  const today = dayOf(new Date(now).toISOString(), plan.zone);
+  const next = nextStarts(state, now, today);
+  const className = (f: string) => plan.classes.find(c => c.id === f.slice(6))?.name;
+  const busy = state.flags.length + seq.length + racing.length > 0;
+  if (!busy && !next.length) return null;
+  return (
+    <div className="display-card">
+      <h2>{t(busy ? 'water.title' : 'water.next')}</h2>
+      {state.flags.length > 0 && <ul className="display-flags" aria-label={t('water.flags')}>{state.flags.map(f => (
+        <li key={f}><span dangerouslySetInnerHTML={{ __html: flagSvg(f, className(f)) }} />{flagWords(t as never, f, className(f))}</li>
+      ))}</ul>}
+      {seq.length > 0 && <div className="display-starts">{seq.map(s => {
+        const left = Math.max(0, Math.ceil((Date.parse(s.startAt!) - now) / 1000));
+        return <div className="display-race" key={s.race.id}><h3><Dot plan={plan} classId={s.race.classId} />{s.race.name}</h3>
+          <p>{t('water.startIn')} <b className="display-count">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</b></p></div>;
+      })}</div>}
+      {seq.length > 0 && <p className="muted">{t('water.approx')}</p>}
+      {racing.map(s => {
+        // The first five; the whole list is under Results.
+        const table = finishTable(plan, s);
+        return <div className="display-race" key={s.race.id}><h3><Dot plan={plan} classId={s.race.classId} />{s.race.name}</h3>
+          <p className="muted">{t(`office.stage.${s.stage}`)}{s.startAt ? `, ${t('water.started', { time: clock(s.startAt) })}` : ''}. {t('water.finished', { n: s.finishes.length, total: s.race.boats.length })}</p>
+          {table.rows.length > 0 && <Table x={{ ...table, rows: table.rows.slice(0, 5) }} />}</div>;
+      })}
+      {racing.length > 0 && <p className="muted">{t('water.unofficial')}</p>}
+      {next.length > 0 && <div className="display-race">{busy && <h3>{t('water.next')}</h3>}<ul className="display-next">{next.map(s => (
+        <li key={s.race.id}><Dot plan={plan} classId={s.race.classId} /><b>{s.race.name}</b> <span className="muted">{s.stage === 'postponed' ? t('office.stage.postponed') : `${s.start ? `${t('sched.warning')}: ` : ''}${whenText(plan, s)}`}{s.day && s.day !== today ? `, ${fmtDateFull(`${s.day}T12:00:00`)}` : ''}</span></li>
+      ))}</ul></div>}
+      {state.last && <p className="muted">{t('water.updated', { time: clock(state.last, true) })}</p>}
+    </div>
+  );
+}
+
+/** A bracket is drawn for a desk; here it grows to fill the hall screen. */
+const growth = (b: { width: number; height: number }): number =>
+  Math.max(1, Math.min(1.9, (window.innerWidth * 0.68 - 100) / (b.width + 40), (window.innerHeight - 340) / (b.height + 40)));
+
+function SectionView({ x }: { x: Section }) {
+  return (
+    <section className="display-section">
+      {x.title && <h3>{x.title}</h3>}
+      {x.note && <p className="muted">{x.note}</p>}
+      {x.table && <Table x={x.table} />}
+      {x.text && <p className="display-text">{x.text}</p>}
+      {/* Already cleaned by safeHtml on its way into the snapshot. */}
+      {x.html && <div className="display-prose" dangerouslySetInnerHTML={{ __html: x.html }} />}
+      {x.bracket && <div className="display-scroll" style={{ zoom: growth(x.bracket) }} dangerouslySetInnerHTML={{ __html: renderBracketHtml({ ...x.bracket, statusLabel: s => (['walkover', 'overtime', 'draw', 'interrupted'].includes(s) ? statusLabel(s) : ''), branding: { line: '#33486b', surface: '#0f1829', ink: '#f4f7fb', muted: '#8fa3bf' } }) }} />}
+    </section>
+  );
+}
+
+const STEP = 40, LEAD = 6_000, SHORT = 12_000, END = 5_000;
+/** Nobody scrolls a hall screen, so a box longer than the screen moves to its end, waits there and starts again. */
+function useDrift(box: RefObject<HTMLElement | null>, key: string, held: boolean, onEnd?: () => void) {
+  const end = useRef(onEnd); end.current = onEnd;
+  useEffect(() => {
+    // On a narrow screen the page is read by hand, so nothing moves under the finger.
+    if (held || window.matchMedia('(max-width: 900px)').matches) return;
+    let past = 0, y = 0, rest = 0;
+    const timer = window.setInterval(() => {
+      const el = box.current;
+      if (!el) return;
+      past += STEP;
+      if (past < LEAD) return;
+      const room = el.scrollHeight - el.clientHeight;
+      if (y < room) { y = Math.min(room, y + 2.4); el.scrollTop = y; return; }
+      rest += STEP;
+      if (rest < (room > 0 ? END : SHORT - LEAD)) return;
+      past = 0; y = 0; rest = 0; el.scrollTop = 0;
+      end.current?.();
+    }, STEP);
+    return () => window.clearInterval(timer);
+  }, [box, key, held]);
+}
+
+/** The pages of the public site, one after another. A long one scrolls to its end first. */
+function Slides({ slides }: { slides: Slide[] }) {
+  const t = useT();
+  const [key, setKey] = useState('');
+  const [held, setHeld] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const slide = slides.find(x => x.key === key) ?? slides[0];
+  const shown = slide?.key ?? '';
+  useEffect(() => { box.current?.scrollTo(0, 0); }, [shown]);
+  useDrift(box, shown, held, () => setKey(nextSlide(slides, shown)));
+  if (!slide) return null;
+  const tabs = [...new Set(slides.map(x => x.tab))];
+  const open = (tab: string) => {
+    // The same button again goes on to the next class.
+    const own = slides.filter(x => x.tab === tab), at = own.findIndex(x => x.key === shown);
+    setKey(own[(at + 1) % own.length]!.key); setHeld(true);
+  };
+  return (
+    <section className="display-slides">
+      <nav className="display-tabs" aria-label={t('disp.views')}>
+        {tabs.map(tab => <button key={tab} aria-current={tab === slide.tab} onClick={() => open(tab)}>{tab}</button>)}
+        <button className="display-hold" onClick={() => setHeld(!held)}>{t(held ? 'disp.auto' : 'disp.hold')}</button>
+      </nav>
+      <div className="display-box" ref={box} tabIndex={0}>{slide.sections.map((x, i) => <SectionView key={i} x={x} />)}</div>
+    </section>
   );
 }
 
 export default function Display() {
   const t = useT();
-  const { domain, standings, go } = useApp();
+  const { domain, standings, settings, go } = useApp();
+  const { log, on, failed } = useOffice();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -104,6 +186,18 @@ export default function Display() {
     updatedAt: now.toISOString(),
     topN: 5,
   });
+  // The same snapshot the public page is drawn from, whether or not it is published.
+  const snap = useMemo(() => snapshotFor(domain, settings, resolveTarget(settings, domain.tournament.name)), [domain, settings, t]);
+  const seen = useMemo(() => publicLog(log), [log]);
+  const plan = (snap.regatta ?? snap.office)?.plan;
+  const office = plan ? officeState(plan, seen, now.getTime()) : null;
+  const slides = displaySlides(snap, office, points ? [] : places.map(p => ({ place: String(p.place), name: p.name })));
+  const shared = settings.publishEnabled && settings.publishSentAt && settings.publishSlug;
+  const url = shared ? publicUrl(PUBLISH_ENDPOINT, settings.publishSlug ?? '') : '';
+  const side = useRef<HTMLElement>(null);
+  useDrift(side, '', false);
+  const [qr, setQr] = useState('');
+  useEffect(() => { setQr(''); if (url) void QRCode.toDataURL(url, { margin: 1, width: 240 }).then(setQr); }, [url]);
 
   /** The first open match has a start time that has not come yet. */
   const waiting = model.current?.status === 'scheduled' && !!model.current.startsAt && new Date(model.current.startsAt) > now;
@@ -119,8 +213,7 @@ export default function Display() {
 
   const controls = !kiosk && (
     <>
-      <div className="muted">{t('disp.updates')}</div>
-      <div className="row" style={{ marginTop: 12 }}>
+      <div className="row" style={{ marginTop: 10 }}>
         {desktop.available && !isNativeApp() && <button className="btn sm" onClick={() => void desktop.openDisplay()}>{t('disp.openSecond')}</button>}
         <button className="btn sm" onClick={fullscreen}>{t('disp.fullscreen')}</button>
         <button className="btn sm" onClick={() => go(overviewScreenForFormat(domain.tournament.format))}>{t('disp.backToApp')}</button>
@@ -131,74 +224,49 @@ export default function Display() {
   const shown = approvedOnly(domain);
   const races = (shown.races ?? []).filter(x => x.status !== 'cancelled');
   const status = !fleet ? { tone: model.status, label: model.statusLabel }
-    : races.length > 0 && races.every(x => x.status === 'finished') ? { tone: 'complete', label: t('sail.finishedSeries') }
+    : office?.races.some(x => x.stage === 'running' || x.stage === 'sequence') ? { tone: 'live', label: t('disp.statusInProgress') }
+      : races.length > 0 && races.every(x => x.status === 'finished') ? { tone: 'complete', label: t('sail.finishedSeries') }
       : races.some(x => x.status === 'finished') ? { tone: 'live', label: t('disp.statusInProgress') } : { tone: 'waiting', label: t('disp.statusWaiting') };
   const entered = fleet ? (domain.boats ?? []).filter(b => b.active).length : domain.participants.length;
 
+  const brand = brandingOf(domain.tournament);
+  const line = [snap.event.branding?.subtitle, snap.event.branding?.edition, snap.event.organizer].filter(Boolean).join(' · ');
+
   return (
     <div className="display-root">
-      <header className="display-head">
+      <header className="display-head" style={snap.event.branding?.accent ? { borderColor: snap.event.branding.accent } : undefined}>
+        {brand.logoDataUrl && brand.logoPlacement !== 'none' && <img className="display-logo" src={brand.logoDataUrl} alt="" />}
         <div>
-          <h1>{model.tournamentName}</h1>
+          <h1>{snap.event.name}</h1>
+          {line && <div className="muted">{line}</div>}
           <div className="muted">
-            {domain.tournament.location ? `${domain.tournament.location} · ` : ''}{t(fleet ? 'sail.entered' : 'disp.participants', { n: entered })}
-            {model.top.length ? ` · ${t('disp.leader', { name: names.get(model.top[0].participantId) ?? '?' })}` : ''}
+            {[snap.event.sheet?.context, t(fleet ? 'sail.entered' : 'disp.participants', { n: entered }),
+              points && model.top.length ? t('disp.leader', { name: names.get(model.top[0].participantId) ?? '?' }) : ''].filter(Boolean).join(' · ')}
           </div>
-        </div>
-        <div className="display-right">
-          <span className={`display-pill ${status.tone}`}>{status.label}</span>
-          <span className="display-clock">{clockText(now)}</span>
-        </div>
-      </header>
-
-      {fleet ? <><RegattaBoard d={shown} /><div className="display-meta">{controls}</div></> : <>
-      <section className="display-main">
-        <BigMatch label={t(waiting ? 'disp.upNext' : 'disp.playingNow')} m={model.current} />
-        <BigMatch label={t(waiting ? 'disp.then' : 'disp.upNext')} m={model.next} />
-      </section>
-
-      <section className="display-bottom">
-        <div className="display-standings">
-          <div className="display-label">{points ? t('disp.standings') : t('st.finalTitle')}</div>
-          {!points ? (
-            places.length === 0
-              ? <div className="display-none">{t('st.enterResultsFirst')}</div>
-              : (
-                <table>
-                  <tbody>
-                    {places.map(p => (
-                      <tr key={p.id}>
-                        <td>#{p.place}</td>
-                        <td>{p.name}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )
-          ) : model.top.length === 0
-            ? <div className="display-none">{t('disp.noResults')}</div>
-            : (
-              <table>
-                <tbody>
-                  {model.top.map(s => (
-                    <tr key={s.participantId}>
-                      <td>#{s.rank}</td>
-                      <td>{names.get(s.participantId) ?? '?'}</td>
-                      <td>{t('disp.played', { n: s.played })}</td>
-                      <td>{s.wins}-{s.draws}-{s.losses}</td>
-                      <td><b>{t('disp.pts', { n: num(s.points) })}</b></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-        </div>
-        <div className="display-meta">
-          <div>{t('disp.progress', { played: model.playedCount, total: model.totalCount, open: model.openCount })}</div>
           {controls}
         </div>
-      </section>
-      </>}
+        {qr && <figure className="display-qr"><img src={qr} alt="" width={104} height={104} /><figcaption>{t('disp.onPhone')}<span className="muted">{url.replace(/^https?:\/\//, '')}</span></figcaption></figure>}
+        <div className="display-right">
+          <span className={`display-pill ${status.tone}`}>{status.label}</span>
+          <span className="display-clock">{clock(now.getTime())}</span>
+        </div>
+      </header>
+      <div className="display-body">
+        <aside className="display-side" ref={side} tabIndex={0}>
+          {on && failed && <p className="display-warn" role="status">{t('disp.noLink')}</p>}
+          {plan && office && <Water plan={plan} state={office} now={now.getTime()} />}
+          {!fleet && <>
+            <BigMatch label={t(waiting ? 'disp.upNext' : 'disp.playingNow')} m={model.current} />
+            <BigMatch label={t(waiting ? 'disp.then' : 'disp.upNext')} m={model.next} />
+          </>}
+          {snap.event.description && <p className="display-text">{snap.event.description}</p>}
+          {snap.event.branding?.note && <p className="muted">{snap.event.branding.note}</p>}
+          <div className="display-meta">
+            <div>{t('disp.progress', { played: snap.counts.played, total: snap.counts.matches, open: snap.counts.open })}</div>
+          </div>
+        </aside>
+        {slides.length ? <Slides slides={slides} /> : <div className="display-none">{t('disp.noResults')}</div>}
+      </div>
     </div>
   );
 }
