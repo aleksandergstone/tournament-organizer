@@ -38,6 +38,8 @@ Windows · macOS · Linux · Android · MIT licensed
 Real screens from the app with a demo tournament. The film and more pictures are on
 [tooboxplatform.online](https://tooboxplatform.online/).
 
+Only need a bracket? Make one in the browser: [bracket maker](https://tooboxplatform.online/en/bracket-maker), nothing to install.
+
 | | |
 |---|---|
 | ![Bracket with the winners' lines in yellow](docs/images/bracket.webp) | ![Entering a match result](docs/images/results.webp) |
