@@ -65,7 +65,7 @@ export default function Participants() {
 
       <Panel title={t('part.addPanel')} sub={t('part.addPanelSub')}>
         <div className="row">
-          <input className="search" style={{ maxWidth: 320 }} value={name} autoFocus
+          <input className="search" style={{ maxWidth: 320 }} value={name} autoFocus data-guide={domain.participants.length < 2 ? '' : undefined}
             onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()}
             placeholder={t('part.namePlaceholder')} aria-label={t('part.namePlaceholder')} />
           <button className="btn primary" onClick={add}>{t('part.add')}</button>
@@ -156,7 +156,7 @@ export default function Participants() {
             : t('part.nextHint')}
         </span>
         <span className="sp" />
-        <button className="btn primary" disabled={domain.participants.length < 2} onClick={() => go('rules')}>{t('part.continueRules')}</button>
+        <button className="btn primary" data-guide={domain.participants.length < 2 ? undefined : ''} disabled={domain.participants.length < 2} onClick={() => go('rules')}>{t('part.continueRules')}</button>
       </div>}
     </Page>
   );

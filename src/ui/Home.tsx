@@ -8,6 +8,7 @@ import { describeEvent } from '../engine/generate';
 import { useT } from '../i18n';
 import { Alert, Empty, Panel, type Tone } from './kit';
 import { FloorLines, Way } from './brand';
+import HeroBracket from './HeroBracket';
 import SupportBanner from './SupportBanner';
 
 function when(iso: string, t: ReturnType<typeof useT>): string {
@@ -33,7 +34,7 @@ function eventStatus(p: StoredProjectMeta, t: ReturnType<typeof useT>): { label:
     : { label: t('home.statusPreparing'), tone: 'neutral' };
 }
 
-export default function Home() {
+export default function Home({ onGuide }: { onGuide(): void }) {
   const { go, openProject, deleteProject, settings, importFile } = useApp();
   const t = useT();
   const [err, setErr] = useState('');
@@ -56,23 +57,30 @@ export default function Home() {
 
   return (
     <>
-    <header className="floor">
+    <header className={'floor' + (list.length ? ' has-events' : '')}>
       <FloorLines />
       <div className="floor-in">
-        <h1>{t('home.recentEvents')}</h1>
-        <p>{t('app.tagline')}</p>
-        <div className="row">
-          <button className="btn primary" onClick={() => go('tournament-type')}>{t('home.createTournament')}</button>
-          <button className="btn" onClick={openFromFile}>{t('home.openFile')}</button>
+        <div className="start">
+          <h1>{t('home.headline')}</h1>
+          <p>{t('app.tagline')}</p>
+          <button className="start-main" onClick={() => go('wizard')}>
+            <b>{t('home.createTournament')}</b>
+            <span>{t('home.typeUniversalPurpose')}</span>
+          </button>
+          <div className="row">
+            <button className="btn" onClick={onGuide}>{t('guide.start')}</button>
+            <button className="btn" onClick={openFromFile}>{t('home.openFile')}</button>
+          </div>
+          <button className="start-side" onClick={() => go('sailing-wizard')}>{t('home.typeSailing')}</button>
         </div>
+        <HeroBracket />
       </div>
     </header>
     <div className="wrap">
       {err && <Alert tone="err" title={t('home.couldNotOpen')}>{err}</Alert>}
-      <Panel>
+      <Panel title={t('home.recentEvents')}>
         {list.length === 0 ? (
-          <Empty title={t('home.emptyTitle')} hint={t('home.emptyHint')}
-            action={<button className="btn primary" onClick={() => go('tournament-type')}>{t('home.createFirst')}</button>} />
+          <Empty title={t('home.emptyTitle')} hint={t('home.emptyHint')} />
         ) : (
           <ul className="event-list">
             {list.map(p => {

@@ -114,7 +114,7 @@ export default function Rules() {
         </span>
         <span className="sp" />
         <button className="btn" onClick={() => go('participants')}>{t('rules.backToParticipants')}</button>
-        <button className="btn primary" disabled={n < 2} onClick={generate}>{t('rules.generate')}</button>
+        <button className="btn primary" data-guide="" disabled={n < 2} onClick={generate}>{t('rules.generate')}</button>
       </div>
     </Page>
   );

@@ -1,7 +1,7 @@
 {
   "name": "tournament-organizer",
   "private": true,
-  "version": "1.14.0",
+  "version": "1.14.1",
   "description": "Rundeo: run tournaments, leagues and regattas offline",
   "license": "MIT",
   "author": "Rundeo contributors",

@@ -1058,9 +1058,6 @@ tr.champion td { font-size: 1.25em; font-stretch: 110%; font-weight: 740; backgr
    here is what makes them actually apply.
    ============================================================================ */
 
-@media (max-width: 640px) {
-  .type-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-}
 
 @media (max-width: 640px) {
   /* The 190–268px floors cannot fit a 320px screen once padding is taken off. */
@@ -1095,21 +1092,6 @@ tr.champion td { font-size: 1.25em; font-stretch: 110%; font-weight: 740; backgr
 }
 .mode-card.soon { opacity: 0.65; cursor: not-allowed; border-style: dashed; }
 .mode-card.soon:hover { border-color: var(--line-2); background: var(--panel); box-shadow: var(--sh-1); }
-
-/* ============================================================================
-   Type picker — redesigned "New tournament" screen
-   Modern wizard-style entry with big choice cards, clear states and accent colour.
-   ============================================================================ */
-
-.type-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
-.type-card {
-  background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-lg); padding: 22px;
-  cursor: pointer; text-align: left; font: inherit; color: var(--ink);
-}
-.type-card:hover { border-color: var(--acc); background: var(--acc-soft); }
-.type-body { display: flex; flex-direction: column; gap: 6px; }
-.type-name { font-size: 17px; font-weight: 650; }
-.type-desc { font-size: var(--fs-sm); color: var(--ink-2); }
 
 /* The events kept on this device: one row each, the name opens it. */
 .event-list { list-style: none; margin: 0; padding: 0; }
@@ -1380,16 +1362,6 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
 .event-list li { padding: 8px 0; }
 .next-step .way { flex: 1 1 100%; max-width: none; }
 
-.type-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-.type-card > svg { width: 100%; height: auto; display: block; background: var(--floor); }
-.type-card .type-body { padding: 18px 22px 22px; }
-.type-name { font-size: 20px; font-weight: 740; font-stretch: 112%; }
-.type-card:hover { background: var(--panel); }
-.type-card .win-line { stroke: var(--win); }
-@media (prefers-reduced-motion: no-preference) {
-  .type-card:hover .win-line, .type-card:focus-visible .win-line { stroke-dasharray: 1; animation: line-on .7s ease-out; }
-}
-
 /* The hall screen is read from the last row. */
 .display-head { border-bottom-width: 5px; border-color: var(--win); }
 .display-head h1 { font-stretch: 122%; font-weight: 800; letter-spacing: -1px; line-height: 1.02; }
@@ -1400,15 +1372,86 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
 .display-tabs button[aria-current="true"] { background: var(--win); color: var(--win-ink); }
 .display-root .btn:focus-visible, .display-tabs button:focus-visible { outline-color: var(--win); }
 
+/* The hover of the desk tables is a light one; nobody points at a hall screen. */
+:root .display-root tbody tr:hover, .display-root tbody tr:hover td { background: none; }
+
+/* Starting: one large way in for tournaments, a small one for regattas. */
+.floor-in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 48px; align-items: center; }
+.start { display: flex; flex-direction: column; align-items: flex-start; }
+.start-main {
+  display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 20px 24px; margin-bottom: 12px;
+  background: var(--win); color: var(--win-ink); border: 0; border-radius: var(--r-lg); cursor: pointer; text-align: left; font: inherit;
+}
+.start-main b { font-size: clamp(23px, 2.6vw, 29px); line-height: 1.1; font-weight: 800; font-stretch: 116%; letter-spacing: -.4px; }
+.start-main span { font-size: 14px; }
+.start-main:hover { background: #ffd767; }
+.start-main:active { background: #f5bb22; }
+.start-side { margin-top: 12px; padding: 6px 0; background: none; border: 0; color: #d6eaee; font: inherit; font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.start-side:hover { color: #fff; }
+.start :is(.start-main, .start-side):focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+
+/* The playable bracket on the floor. */
+.hb { min-width: 0; }
+.hb-board { position: relative; height: 320px; }
+.hb-board > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #fff; stroke-width: 4; }
+.hb-board > .hb-won { stroke: var(--win); stroke-width: 7; }
+.hb-team {
+  position: absolute; height: 46px; padding: 0 12px; text-align: left; cursor: pointer; font: inherit; font-size: 16px; font-weight: 680;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; background: var(--floor-d); border: 2px solid #fff; border-radius: var(--r-sm);
+}
+.hb-team:hover:not(:disabled):not(.won) { background: #0f4a57; border-color: var(--win); }
+.hb-team.won { background: var(--win); border-color: var(--win); color: var(--win-ink); }
+.hb-team.out { color: #b9d3d9; border-color: rgba(255, 255, 255, .4); }
+.hb-team:disabled { cursor: default; }
+.hb-team:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.hb-cup { position: absolute; left: 84%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: var(--floor-d); border: 4px solid #fff; }
+.hb-cup.on { background: var(--win); border-color: var(--win); }
+.hb-champ { position: absolute; right: calc(16% + 28px); transform: translateY(-50%); font-size: clamp(24px, 3.4vw, 38px); line-height: 1; font-weight: 820; font-stretch: 120%; letter-spacing: -.6px; }
+.floor .hb-hint { margin: 14px 0 0; font-size: 15px; min-height: 1.5em; }
+@media (prefers-reduced-motion: no-preference) {
+  .hb-lines { animation: hb-run .9s cubic-bezier(.5, 0, .2, 1) backwards; }
+  .hb-won { animation: hb-run .45s ease-out backwards; }
+  .hb-won.from-team { --rest: 68%; }
+  .hb-won.from-semi { --rest: 30%; }
+  .hb-cup.on { animation: cup-on .4s cubic-bezier(.2, 1.5, .4, 1) .3s backwards; }
+  .hb-champ { animation: hb-name .35s ease-out .45s backwards; }
+}
+@keyframes hb-run { from { clip-path: inset(0 var(--rest, 100%) 0 0); } to { clip-path: inset(0); } }
+@keyframes hb-name { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+
+/* The first-tournament guide: a strip above the real screen, a ring on the real control. */
+.guide { position: sticky; top: 54px; z-index: 12; background: var(--floor-d); color: #fff; }
+.guide-in { max-width: 1080px; margin: 0 auto; padding: 14px 20px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 22px; align-items: center; }
+.guide-way { list-style: none; display: flex; margin: 0; padding: 0; }
+.guide-way li { position: relative; width: 28px; height: 28px; display: grid; place-items: center; border: 3px solid #fff; border-radius: 50%; font-size: 13px; font-weight: 740; }
+.guide-way li + li { margin-left: 20px; }
+.guide-way li + li::before { content: ''; position: absolute; right: calc(100% + 3px); width: 20px; height: 3px; background: #fff; }
+.guide-way li:is(.done, .on), .guide-way li:is(.done, .on)::before { border-color: var(--win); background: var(--win); }
+.guide-way li:is(.done, .on) { color: var(--win-ink); }
+.guide-text b { font-size: 17px; font-weight: 740; font-stretch: 110%; }
+.guide-text p { color: #d6eaee; font-size: 14px; }
+.guide-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.guide .btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .55); box-shadow: none; }
+.guide .btn:hover { background: rgba(255, 255, 255, .12); }
+.guide .btn.primary { background: var(--win); border-color: var(--win); color: var(--win-ink); }
+.guide .btn.primary:hover { background: #ffd767; }
+.guide .btn.plain { border-color: transparent; color: #d6eaee; }
+.guide .btn:focus-visible { outline-color: #fff; }
+.guide:not(.finished) ~ * [data-guide], .guide:not(.finished) ~ * [data-guide]:focus { box-shadow: 0 0 0 4px var(--win), 0 0 0 6px var(--floor-d); border-radius: var(--r-sm); outline: none; }
+/* One count of steps at a time. */
+.guide ~ * .steps, .guide ~ * .page-head:has(+ .steps) .page-sub { display: none; }
+@media (max-width: 900px) { .guide { position: static; } }
+@media (max-width: 1100px) { .guide-in { grid-template-columns: auto minmax(0, 1fr); } .guide-acts { grid-column: 1 / -1; } }
 @media (max-width: 720px) {
   .event-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px 0; }
   .event-list .event-open { grid-column: 1 / -1; }
   .event-list .event-state { grid-column: 1; justify-self: start; }
   .event-list li > .muted { grid-column: 1; }
   .event-list li > .btn { grid-column: 2; grid-row: 2 / span 2; }
-  /* The lines get a strip of their own, so nothing runs behind the words. */
-  .floor > svg { inset: auto 0 0; height: 96px; }
-  .floor-in { padding: 26px 16px 120px; }
+  .floor > svg { opacity: .35; }
+  .floor-in { padding: 26px 16px 28px; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  /* Mid-event on a phone the list matters more than the example. */
+  .floor.has-events .hb { display: none; }
+  .guide-in { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .guide-acts .btn { flex: 1 1 auto; }
 }
-/* The hover of the desk tables is a light one; nobody points at a hall screen. */
-:root .display-root tbody tr:hover, .display-root tbody tr:hover td { background: none; }

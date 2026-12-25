@@ -3,6 +3,17 @@
 All notable changes to Rundeo (until 1.13 called Tournament Organizer).
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semver.
 
+## [1.14.1] — 2026-12-25
+
+### Added
+
+- **A tutorial for the first tournament.** It goes along on the real screens, rings the control to use next and ends with a tournament you can keep. Start it from the home screen.
+- **A bracket to play with on the home screen** — tap who wins and the yellow line runs on to the champion.
+
+### Changed
+
+- **Creating a tournament is one large button** that opens the form at once. Regattas moved to a small link beside it.
+
 ## [1.14.0] — 2026-12-25
 
 ### Changed

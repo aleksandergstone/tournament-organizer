@@ -86,7 +86,7 @@ export default function Wizard() {
       <Panel title={t('wizard.basics')}>
         <div className="grid2">
           <Field label={t('wizard.name')} required error={errOf('name')}>
-            <input value={f.name} onChange={e => set('name', e.target.value)} placeholder={t('wizard.namePlaceholder')} autoFocus />
+            <input value={f.name} data-guide={f.name.trim() ? undefined : ''} onChange={e => set('name', e.target.value)} placeholder={t('wizard.namePlaceholder')} autoFocus />
           </Field>
           <Field label={t('wizard.sport')} required error={errOf('sport')}>
             <input value={f.sport} onChange={e => set('sport', e.target.value)} />
@@ -142,7 +142,7 @@ export default function Wizard() {
         </span>
         <span className="sp" />
         <button className="btn" onClick={() => go('home')}>{t('common.cancel')}</button>
-        <button className="btn primary" onClick={submit}>{t('wizard.create')}</button>
+        <button className="btn primary" data-guide={f.name.trim() ? '' : undefined} onClick={submit}>{t('wizard.create')}</button>
       </div>
     </Page>
   );

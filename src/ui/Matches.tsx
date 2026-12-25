@@ -185,7 +185,7 @@ function MatchCard({ m, home, away, current, pinned, error, knockout, canDraw, c
       <div className="mcard-body">
         <span className={cls(m.homeId) + ' home'}>{home}</span>
         {playable ? (
-          <span className="mcard-score">{box(hs, setHs, home)}<span className="sep">:</span>{box(as, setAs, away)}</span>
+          <span className="mcard-score" data-guide={current && !done ? '' : undefined}>{box(hs, setHs, home)}<span className="sep">:</span>{box(as, setAs, away)}</span>
         ) : <span className="mcard-score muted">–</span>}
         <span className={cls(m.awayId)}>{away}</span>
         <span className="mcard-acts">
