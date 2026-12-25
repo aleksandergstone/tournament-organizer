@@ -55,7 +55,7 @@ Only need a bracket? Make one in the browser: [bracket maker](https://tooboxplat
 4. **Enter results** — brackets and standings update by themselves.
 5. **Export or print** — `.top.json` backup, CSV, or a print sheet.
 
-Full walkthrough: **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)**.
+Full walkthrough: **[User guide](docs/USER_GUIDE.md)** · **[Instrukcja po polsku](docs/INSTRUKCJA.md)**.
 
 ## Downloads
 
@@ -89,8 +89,8 @@ cannot do are handled by one bridge module (`src/engine/mobile-bridge.ts`):
 ## Offline by design
 
 Tournament data lives in the app's local storage on the computer where you created it. There is
-no account, no cloud and no analytics — nothing leaves your machine unless you export it
-yourself, or you switch on local-network sharing to pass the project to your own devices.
+no account and no analytics — nothing leaves your machine unless you export it yourself, turn on
+the online page of an event, or share the project with your own devices over Wi-Fi.
 See [PRIVACY.md](PRIVACY.md).
 
 ## Event operations (new in 1.1)

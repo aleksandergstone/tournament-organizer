@@ -7,7 +7,8 @@ const dgram = require('dgram');
 
 // --- App identity -----------------------------------------------------------
 const APP_TITLE = 'Rundeo';
-if (process.platform === 'win32') app.setAppUserModelId('com.tournamentorganizer.desktop');
+// The Store package has an identity of its own; a second one would split it on the taskbar.
+if (process.platform === 'win32' && !process.windowsStore) app.setAppUserModelId('com.tournamentorganizer.desktop');
 
 // One instance only: opening a second copy focuses the first window instead of
 // confusing the user with two apps racing on the same autosave storage.
